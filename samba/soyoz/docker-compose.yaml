@@ -57,15 +57,25 @@ services:
           map to guest = Bad User
           force user = root
 
-      SAMBA_VOLUME_CONFIG_500gb: |
-        [500GB]
-          path = /500gb
-          dos filetimes = yes
-          guest ok = yes
-          read only = no
-          browseable = yes
-          map to guest = Bad User
-          force user = root
+      # SAMBA_VOLUME_CONFIG_500gb: |
+        # [500GB]
+          # path = /500gb
+          # dos filetimes = yes
+          # guest ok = yes
+          # read only = no
+          # browseable = yes
+          # map to guest = Bad User
+          # force user = root
+
+      SAMBA_VOLUME_CONFIG_hd320G:
+        [hd320G]
+        path = /hd320G
+        dos filetimes = yes
+        guest ok = yes
+        read only = no
+        browseable = yes
+        map to guest = Bad Us
+        force user = root
 
       # SAMBA_VOLUME_CONFIG_700gb: |
         # [700gb]
@@ -119,6 +129,7 @@ services:
       - /mnt/700gb:/700gb
         #- /mnt/hd400g:/hd400g
       - /mnt/orico:/orico
+      - /mnt/hd320G:/hd320G
         #- /mnt/hd2tb:/hd2tb
       #- /mnt/brownhd:/brownhd
       # - /mnt/cursoshd:/cursoshd
