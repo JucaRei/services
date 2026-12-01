@@ -1,0 +1,50 @@
+# ==============================================================================
+# Attic: Self-Hosted Nix Binary Cache Server (Monolithic + PostgreSQL)
+# ==============================================================================
+
+services:
+  attic-db:
+    image: postgres:17-alpine
+    container_name: attic-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-attic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-attic}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-attic} -d ${POSTGRES_DB:-attic}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - attic-net
+
+  attic:
+    image: ghcr.io/zhaofengli/attic:latest
+    container_name: attic
+    restart: unless-stopped
+    command: ["-f", "/etc/attic/server.toml"]
+    ports:
+      - "${ATTIC_PORT:-4561}:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./server.toml:/etc/attic/server.toml:ro
+      - ./data/storage:/var/lib/attic
+    depends_on:
+      attic-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/ || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    networks:
+      - attic-net
+
+networks:
+  attic-net:
+    driver: bridge

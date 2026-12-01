@@ -23,3 +23,7 @@ oracle-gateway/nginx/logs/
 # Rathole Tunnel Secrets
 rathole/client/client.toml
 rathole/server/server.toml
+
+# Attic Nix Binary Cache Secrets and Runtime Data
+attic/server.toml
+attic/data/
