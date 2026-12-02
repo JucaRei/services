@@ -4,7 +4,7 @@
 
 services:
   attic-db:
-    image: postgres:17-alpine
+    image: docker.io/library/postgres:17-alpine
     container_name: attic-db
     restart: unless-stopped
     environment:
@@ -32,7 +32,7 @@ services:
       - .env
     volumes:
       - ./server.toml:/etc/attic/server.toml:ro
-      - ./data/storage:/var/lib/attic
+      - /mnt/hd1/data/attic:/var/lib/attic
     depends_on:
       attic-db:
         condition: service_healthy
