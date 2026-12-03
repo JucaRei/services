@@ -65,6 +65,7 @@ services:
     environment:
       - PORT=45876
       - KEY=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII1B58FTzpO6UeWw/9DIzTnkTM2z9PtnZl5VGhseGVC0
+      # - KEY=ssh-ed25519 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
       - DOCKER=false
     logging:
       driver: "json-file"
