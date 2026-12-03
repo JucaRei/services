@@ -140,7 +140,7 @@ beszel.home.lan {
     tls internal
 }
 
-wyl.home.lan, watchyourlan.home.lan {
+wtlan.home.lan, watchyourlan.home.lan {
     import crowdsec_protect
     reverse_proxy 10.10.10.28:8840
     tls internal
