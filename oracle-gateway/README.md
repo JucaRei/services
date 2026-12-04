@@ -45,7 +45,9 @@ oracle-gateway/
 ├── server.toml             # Configuração sensível do Rathole Server (ignorado no Git)
 ├── server.toml.example     # Modelo de configuração com protocolo Noise
 ├── nginx/
-│   └── default.conf        # Proxy reverso, headers de segurança e SSL
+│   ├── default.conf        # Proxy reverso e blocos por subdomínio
+│   └── snippets/
+│       └── jucalab-tls.conf # TLS + headers de segurança compartilhados
 ├── certbot/
 │   ├── conf/               # Certificados Let's Encrypt gerados
 │   └── www/                # Webroot para validação de desafio ACME HTTP-01
@@ -184,7 +186,7 @@ Para expor outro serviço (ex: um painel web na porta 8080 do host local):
    type = "tcp"
    bind_addr = "0.0.0.0:8080"
    ```
-2. **No `nginx/default.conf` (Oracle):** Adicione um novo `server { ... }` com outro subdomínio ou um novo bloco `location /painel { proxy_pass http://rathole-server:8080; }`.
+2. **No `nginx/default.conf` (Oracle):** Adicione um novo `server { ... }` com outro subdomínio, inclua `include snippets/jucalab-tls.conf;` e aponte o `proxy_pass` para a porta interna escolhida. Siga o padrão dos blocos existentes (`resolver 127.0.0.11` + variável `$upstream_*`) para não ficar com IP velho quando o container do Rathole for recriado. Serviços com WebSocket/SSE usam `Connection $connection_upgrade`; serviços de streaming/upload grande usam `proxy_buffering off` e `proxy_request_buffering off`.
 3. **No `client.toml` (Homelab):**
    ```toml
    [client.services.meu_painel]
