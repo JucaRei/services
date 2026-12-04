@@ -26,7 +26,7 @@ caddy/
 ├── Dockerfile              # Build do Caddy com o plugin caddy-crowdsec-bouncer
 ├── docker-compose.yaml     # Orquestração Caddy + CrowdSec + Web UI
 ├── .env                    # Chaves de API (CROWDSEC_API_KEY, CROWDSEC_UI_PASSWORD)
-├── Caddyfile               # Configuração do proxy e rotas (inclui crowdsec.home.lan)
+├── Caddyfile               # Configuração do proxy e rotas (inclui crowdsec.home.lan e attic.home.lan)
 ├── acquis.yaml             # Mapeamento de logs para o CrowdSec (Caddy, host e Syslog OpenWrt)
 ├── data/                   # Certificados SSL / TLS do Caddy
 ├── config/                 # Estado interno do Caddy
