@@ -186,7 +186,7 @@ Para expor outro serviço (ex: um painel web na porta 8080 do host local):
    type = "tcp"
    bind_addr = "0.0.0.0:8080"
    ```
-2. **No `nginx/default.conf` (Oracle):** Adicione um novo `server { ... }` com outro subdomínio, inclua `include snippets/jucalab-tls.conf;` e aponte o `proxy_pass` para a porta interna escolhida. Siga o padrão dos blocos existentes (`resolver 127.0.0.11` + variável `$upstream_*`) para não ficar com IP velho quando o container do Rathole for recriado. Serviços com WebSocket/SSE usam `Connection $connection_upgrade`; serviços de streaming/upload grande usam `proxy_buffering off` e `proxy_request_buffering off`.
+2. **No `nginx/default.conf` (Oracle):** Adicione um novo `server { ... }` com outro subdomínio, inclua `include snippets/jucalab-tls.conf;` e aponte o `proxy_pass` para a porta interna escolhida. Siga o padrão dos blocos existentes (`resolver 10.89.0.1` + variável `$upstream_*`) para não ficar com IP velho quando o container do Rathole for recriado. Serviços com WebSocket/SSE usam `Connection $connection_upgrade`; serviços de streaming/upload grande usam `proxy_buffering off` e `proxy_request_buffering off`.
 3. **No `client.toml` (Homelab):**
    ```toml
    [client.services.meu_painel]
@@ -194,4 +194,3 @@ Para expor outro serviço (ex: um painel web na porta 8080 do host local):
    local_addr = "10.10.10.X:8080"
    ```
 4. Reinicie as stacks (`docker compose restart`).
-
