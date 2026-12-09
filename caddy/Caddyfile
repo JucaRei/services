@@ -140,6 +140,17 @@ beszel.home.lan {
     tls internal
 }
 
+http://dockhand.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.135:7272
+}
+
+https://dockhand.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.135:7272
+    tls internal
+}
+
 # Attic (cache binário Nix): HTTP para o substituter (sem depender da CA
 # interna) e HTTPS (tls internal) para a UI no navegador.
 http://attic.home.lan {
