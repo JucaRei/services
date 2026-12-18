@@ -6,6 +6,7 @@ services:
       context: .
       dockerfile: Containerfile
       network: host
+      isolation: chroot
     image: localhost/slskd-ffmpeg:latest
     container_name: slskd
     restart: unless-stopped
