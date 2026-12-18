@@ -1,6 +1,6 @@
 FROM docker.io/slskd/slskd:latest
 
 USER root
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg jq \
+RUN apt-get -o APT::Sandbox::User=root update \
+    && apt-get -o APT::Sandbox::User=root install -y --no-install-recommends ffmpeg jq \
     && rm -rf /var/lib/apt/lists/*
