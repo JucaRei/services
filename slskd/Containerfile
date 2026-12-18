@@ -4,9 +4,12 @@ FROM docker.io/library/alpine:latest
 RUN apk add --no-cache ffmpeg jq libstdc++ libgcc ca-certificates gcompat
 
 WORKDIR /app
-COPY --from=slskd-src /app /app
+COPY --from=slskd-src /slskd /app
 
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
 EXPOSE 5030 50300 50301
 
 ENTRYPOINT ["./slskd"]
+EOF
+
+env BUILDAH_ISOLATION=chroot podman build --network=host -t localhost/slskd-ffmpeg:latest -f Containerfile .
