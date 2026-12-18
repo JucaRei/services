@@ -44,3 +44,15 @@ config container
 	option name 'rdesk'
 	option autostart '1'
 	option timeout '5'
+
+# 8º INICIA O NETUTILS (Rathole Client e Ferramentas de Rede):
+config container
+	option name 'netutils'
+	option autostart '1'
+	option timeout '5'
+
+# 9º INICIA A VPN e toda a interface conectada passa pelo vpn (todo o lxc):
+config container
+    option name 'vpn'
+    option autostart '1'
+    option timeout '5'

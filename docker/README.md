@@ -135,4 +135,35 @@ Não há Podman neste ambiente; todos os LXCs usam Docker. Se for adotado, o equ
 - manter dados e volumes em bind mounts fora da raiz gravável e preferir `overlay` em vez de `vfs`.
 
 > [!NOTE]
-> O template é intencionalmente só de log. `storage-driver`, `iptables` e `ip6tables` variam por LXC (`rdesk` usa `overlayfs` e `iptables: false`; `monitor` usa journal/log menor) e não devem ser copiados cegamente.
+> O template inclui rotação de log e `live-restore`. `storage-driver`, `iptables` e `ip6tables` variam por LXC (`rdesk` usa `overlayfs` e `iptables: false`; `monitor` usa log menor) e não devem ser copiados cegamente.
+
+### Limites de I/O e processos dos LXCs (cgroup2, Dez/2026)
+
+Além da rotação de logs, o NanoPi habilita os controladores `pids` e `io` no cgroup2 via `/etc/rc.local` (`echo "+cpuset +cpu +memory +pids +io" > /sys/fs/cgroup/cgroup.subtree_control`) e aplica os limites de cada LXC pelo hook `/usr/bin/lxc-cgroup2-limits` (`lxc.hook.start-host`):
+
+- **`io.max = 179:0 wbps=16777216`** em todos os 9 LXCs: limita a escrita no disco inteiro da eMMC (`mmcblk2`, 179:0) a 16 MiB/s por container. Leitura livre. Testado em `netutils`: 32 MiB com `fsync` levaram ~2,4 s. O valor por partição (`179:10`) é rejeitado pelo kernel (`No such device`).
+- **`pids.max`**: `dns01`/`dns02`/`harden 512`, `unbound`/`helper`/`monitor 384`, `rdesk 320`, `netutils 256`, `vpn 128`.
+- `io.weight` não está disponível com o scheduler `mq-deadline`; existe `io.bfq.weight` caso o disco seja trocado para `bfq`.
+
+Isso complementa — não substitui — o `daemon.json`: o limite de I/O vale para todo o rootfs do LXC (Docker, logs, Redis, bancos etc.), enquanto `log-opts` limita o tamanho dos arquivos de log. Detalhes e validação em `unbound/openwrt/README.md`.
+
+### `live-restore` (Dez/2026)
+
+O template agora inclui `"live-restore": true`. Com isso, reiniciar o `dockerd` (reload/upgrade/manutenção) **não derruba os containers**: o daemon sai, os processos continuam rodando e o novo daemon reconecta neles. Isso não substitui restart policy e não protege contra queda/restart do LXC ou do host — nesses casos os containers param e sobem conforme `restart:`/init.
+
+Aplicação em um LXC:
+
+```sh
+# editar /opt/lxc/<nome>/rootfs/etc/docker/daemon.json incluindo "live-restore": true
+# aplicar sem downtime (opção recarregável via SIGHUP):
+lxc-attach -n <nome> -- sh -c 'kill -HUP $(cat /var/run/docker.pid)'
+lxc-attach -n <nome> -- docker info -f '{{.LiveRestoreEnabled}}'   # true
+```
+
+Validação real (feita no `rdesk` e no `unbound`): anotar o PID de cada container, reiniciar o daemon (`/etc/init.d/docker restart` ou `systemctl restart docker`), esperar e conferir que os PIDs continuam os mesmos e `docker ps` mostra `Up`; o log do daemon deve conter `Restoring containers: start.` / `there are running containers...`.
+
+> [!NOTE]
+> Containers que montam `/var/run/docker.sock` (agentes `hawser`) podem ficar com o bind apontando para o socket antigo após um **restart** do `dockerd` e continuar com `connection refused`; no `rdesk` o `hawser` ficou `unhealthy` até `docker restart hawser` (o socket é recriado pelo daemon). No `unbound` o `hawser` reconectou sozinho. Não é necessário reiniciar `hawser` em um simples `kill -HUP`.
+
+> [!NOTE]
+> `live-restore` não é compatível com Docker Swarm. Os LXCs deste ambiente usam Docker standalone. `monitor` mantém `3m × 2` de log; `rdesk` mantém `iptables`/`ip6tables: false`; o restante usa `10m × 3`.

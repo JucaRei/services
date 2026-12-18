@@ -64,8 +64,8 @@ if ping -c 1 -W 1 10.10.10.140 >/dev/null 2>&1; then
     mountpoint -q /opt/mounts/hd700 || mount.cifs -o guest,rw,uid=100000,gid=100000,file_mode=0777,dir_mode=0777,vers=3.0,nofail //10.10.10.140/700gb /opt/mounts/hd700
 fi
 
-# Habilita o controlador cpuset no cgroup2 antes do lxc-auto (START=99),
+# Habilita os controladores cgroup2 (cpuset, cpu, memory, pids e io) antes do lxc-auto (START=99),
 # para que lxc.cgroup2.cpuset.cpus dos containers seja aplicado no boot.
-echo "+cpuset +cpu +memory" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+echo "+cpuset +cpu +memory +pids +io" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
 
 exit 0
