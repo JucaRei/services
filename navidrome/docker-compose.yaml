@@ -1,0 +1,20 @@
+# Transpeed 8K16-T - Navidrome Music Server
+
+services:
+  navidrome:
+    image: docker.io/deluan/navidrome:latest
+    container_name: navidrome
+    restart: unless-stopped
+    ports:
+      - "4533:4533"
+    env_file:
+      - .env
+    environment:
+      ND_SCANSCHEDULE: 1h
+      ND_LOGLEVEL: info
+      ND_SESSIONTIMEOUT: 24h
+      ND_BASEURL: ""
+      ND_ENABLETRANSCODINGCONFIG: "true" # Habilita transcode de áudio (Opus/MP3) pela UI
+    volumes:
+      - ./data:/data:Z
+      - ${MUSIC_LIBRARY_PATH}:/music:ro,Z

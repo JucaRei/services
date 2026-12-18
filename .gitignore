@@ -27,3 +27,11 @@ rathole/server/server.toml
 # Attic Nix Binary Cache Secrets and Runtime Data
 attic/server.toml
 attic/data/
+
+# Music Stack & Ansible secrets
+slskd/.env
+slskd/config/slskd.yml
+navidrome/.env
+navidrome/data/
+ansible/inventory.ini
+ansible/group_vars/all/vault.yml

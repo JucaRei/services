@@ -10,14 +10,25 @@ services:
   #     - postgres_data:/var/lib/postgresql/data
 
   dockhand:
-    image: fnsys/dockhand:v1.0.28
+    # Tag alinhada à versão em produção no LXC helper (a versão anterior no
+    # repo estava em v1.0.28/porta 1111, mas o Caddy e os agentes hawser usam
+    # 10.10.10.135:7272). Ver dockhand/README.md.
+    image: fnsys/dockhand:v1.0.58
     container_name: dockhand
     restart: unless-stopped
     ports:
-      - 1111:3000
+      - 7272:3000
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - dockhand_data:/app/data
+
+    # Rotação de logs no compose: o LXC helper não tinha daemon.json com
+    # log-opts e o container chegou a acumular ~41 MB de log json-file.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
 
     # environment:
     #   DATABASE_URL: postgres://dockhand:changeme@postgres:5432/dockhand

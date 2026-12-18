@@ -78,6 +78,13 @@ services:
     image: ghcr.io/theduffman85/crowdsec-web-ui:latest
     container_name: crowdsec-ui
     restart: unless-stopped
+    # O healthcheck embutido na imagem roda `node -e fetch(...)` a cada 30s.
+    # Em um Node que sobe e morre a cada 30s isso gera picos de ~25% de CPU e
+    # churn de memória no NanoPi R3S (2 GB). A UI é administrativa e não é
+    # dependência de nenhum serviço; o `restart: unless-stopped` já cobre queda
+    # do processo. Desabilitado para eliminar esse overhead.
+    healthcheck:
+      disable: true
     environment:
       - CONFIG_INSTANCE_LAPI_URL=http://crowdsec:8080
       - CONFIG_INSTANCE_LAPI_AUTH_USERNAME=crowdsec-ui

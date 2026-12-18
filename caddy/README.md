@@ -39,6 +39,12 @@ caddy/
 > [!TIP]
 > **Proteção do eMMC (NanoPi R3S):** Os logs de acesso do Caddy são gerados dentro de um volume `tmpfs` (RAM Disk) de 16 MB. Além disso, o CrowdSec recebe os logs do OpenWrt via **Syslog UDP (:514)** diretamente em memória RAM. Isso significa **zero gravações na memória flash eMMC**, máxima performance e monitoramento unificado do gateway e do roteador.
 
+> [!NOTE]
+> **Healthcheck do `crowdsec-ui` desabilitado (Dez/2026):** a imagem `ghcr.io/theduffman85/crowdsec-web-ui` traz um `HEALTHCHECK` embutido que executa `node -e "fetch('http://localhost:3000/api/health')"` a cada 30 s. Em um NanoPi de 2 GB isso sobe um processo Node novo a cada 30 s (picos de ~25% de CPU e churn de memória) sem benefício operacional — a UI não é dependência de nenhum serviço e o `restart: unless-stopped` já garante recuperação. Por isso o compose define `healthcheck: disable: true`. Para reativar (não recomendado neste hardware), remova o bloco `healthcheck` do `crowdsec-ui` e recrie só ele:
+> ```bash
+> docker compose up -d --force-recreate crowdsec-ui
+> ```
+
 ---
 
 ## 🚀 Passo a Passo de Implantação no `harden` (10.10.10.27)

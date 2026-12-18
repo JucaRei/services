@@ -112,5 +112,5 @@ Ambos os containers (`beszel-hub` e `watchyourlan`) devem estar com status **Up*
 
 * **Consumo de Memória:** Total combinado de apenas **~50 MB a 80 MB de RAM**.
 * **Preservação de eMMC:** Logs do Docker limitados a `max-size: 3m` e `max-file: 2` (máximo 6 MB por container).
-* **Varredura Leve:** WatchYourLAN configurado com timeout de 120s para não saturar a rede Wi-Fi nem consumir ciclos extras de CPU.
+* **Varredura Leve:** WatchYourLAN configurado com `TIMEOUT=300` (300 s entre varreduras; default 120 s). O `TIMEOUT` é o intervalo entre scans ARP, não um timeout de resposta. A cada scan o `arp-scan` coloca a interface em modo promíscuo por alguns instantes — com 120 s isso aparecia a cada ~2 min no `dmesg` do NanoPi; 300 s reduz wakeups/CPU sem perder a detecção de dispositivos novos em tempo útil para uma rede doméstica.
 

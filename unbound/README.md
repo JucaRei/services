@@ -1,6 +1,6 @@
-# Unbound + Redis Persistent DNS Resolver
+# Unbound + Redis DNS Resolver
 
-DNS recursivo leve com validação DNSSEC e cache persistente em Redis. Otimizado para hardware de baixo consumo (ex: NanoPi R3S) rodando sob LXC unprivileged ou containers Docker comuns.
+DNS recursivo leve com validação DNSSEC e cache em Redis. Otimizado para hardware de baixo consumo (ex: NanoPi R3S) rodando sob LXC unprivileged ou containers Docker comuns.
 
 ---
 
@@ -24,7 +24,7 @@ DNS recursivo leve com validação DNSSEC e cache persistente em Redis. Otimizad
 
 Esta solução implementa um servidor DNS recursivo local rápido e focado em privacidade. Ele se diferencia por:
 * **Validação DNSSEC**: Garante a integridade criptográfica das respostas DNS.
-* **Cache Persistente (Redis)**: Evita perda de cache ao reiniciar o container, minimizando consultas externas.
+* **Cache em Redis (volátil)**: Acelera consultas enquanto o serviço está em execução. O cache é perdido em restart/recreate; o RDB fica desativado de propósito para poupar o eMMC (ver [Configuração do Redis](#-configuração-do-redis)).
 * **Comunicação por Socket UNIX**: Elimina overhead de rede TCP/IP na comunicação Unbound ⇄ Redis.
 * **Mínimo I/O**: Desativação de logs de queries no disco e redirecionamento de logs de inicialização/erro para o stdout para preservar cartões SD/eMMC.
 
@@ -75,7 +75,7 @@ services:
     command: /bin/sh -c "mkdir -p /run/redis && chown 999:999 /run/redis && chmod 770 /run/redis && tail -f /dev/null"
     restart: unless-stopped
 
-  # Banco Redis atuando estritamente em memória com cache persistente via Unix Socket.
+  # Banco Redis atuando estritamente em memória via Unix Socket (sem RDB).
   unbound-db:
     container_name: unbound-db
     image: redis:alpine
@@ -163,7 +163,7 @@ server:
 include-toplevel: "/usr/local/unbound/conf.d/*.conf"
 include-toplevel: "/usr/local/unbound/zones.d/*.conf"
 
-# Módulo de Cache persistente com Redis
+# Módulo de cache em Redis (em memória)
 cachedb:
     backend: "redis"
     redis-server-path: "/run/redis/redis.sock"
@@ -192,11 +192,22 @@ Os arquivos de configuração do Unbound no diretório `data/unbound/conf.d/` di
 
 * **[access-control.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/access-control.conf)**: Libera consultas recursivas apenas para os intervalos de IPs locais permitidos (ex: `127.0.0.0/8`, `192.168.0.0/16`, `10.10.10.0/24`).
 * **[interfaces.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/interfaces.conf)**: Configura as interfaces de rede de escuta (escuta em `0.0.0.0@53`, desativa IPv6 para economizar RAM).
-* **[logging.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/logging.conf)**: Desativa os logs em disco de queries/replies (`log-queries: no`) e configura a saída para stdout/stderr (`logfile: ""`) a fim de otimizar performance.
-* **[performance.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/performance.conf)**: Ajusta o consumo de RAM (caches de RRset/Message reduzidos, pois o cache principal fica no Redis) e ativa a atualização antecipada de registros (`prefetch: yes`).
+* **[logging.conf](data/unbound/conf.d/logging.conf)**: Desativa os logs em disco de queries/replies (`log-queries: no`) e configura a saída para stdout/stderr (`logfile: ""`) a fim de otimizar performance. É o **único** arquivo que define `verbosity` (0).
+* **[performance.conf](data/unbound/conf.d/performance.conf)**: Ajusta o consumo de RAM (caches de RRset/Message reduzidos, pois o cache principal fica no Redis) e ativa a atualização antecipada de registros (`prefetch: yes`). Não define `verbosity` (ver nota abaixo).
 * **[security.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/security.conf)**: Implementa endurecimento (hardening) de segurança (qname-minimisation, limitação de taxa por IP, ocultação de versão e bloqueio de consultas privadas do exterior).
 * **[statistics.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/statistics.conf)**: Habilita a geração periódica de estatísticas para fins de monitoramento.
 * **[trust-anchor.conf](file:///e:/workspace/repos/antigravity/services/unbound/data/unbound/conf.d/trust-anchor.conf)**: Configura as chaves âncora de segurança globais (DNSSEC).
+
+> [!IMPORTANT]
+> **Não duplicar `verbosity` em `performance.conf` (corrigido em Dez/2026).** O `unbound.conf` usa `include-toplevel: ".../conf.d/*.conf"`, que carrega os arquivos em ordem alfabética: `logging.conf` vem antes de `performance.conf`. Havia um `verbosity: 2` no `performance.conf` que sobrescrevia o `verbosity: 0` do `logging.conf`, fazendo o Unbound logar cada consulta (`info: resolving ...`) no stdout do Docker. Em produção isso gerou **~1,8 GB** de `json-file` no container `unbound` (e ~10% de CPU no NanoPi). O `verbosity` agora existe só em `logging.conf`.
+>
+> **Rotação de log do Docker:** o container `unbound` precisa ser recriado depois de mudar `logging` no compose (containers antigos não herdam `log-opts`). Para aplicar sem perder cache (Redis em volume separado):
+> ```bash
+> cd ~/workspace/services/unbound
+> docker compose up -d --force-recreate unbound
+> docker inspect -f '{{.HostConfig.LogConfig}}' unbound   # deve mostrar max-size=10m, max-file=3
+> ```
+> O container antigo é removido junto com o log de 1,8 GB.
 
 ---
 
@@ -270,7 +281,7 @@ sudo chown 999:999 data/unbound/healthcheck.sh
 
 ### `data/redis/redis.conf`
 
-Otimizado para rodar como banco estritamente em memória com baixo consumo de RAM (~32MB de cache máximo) e focado em sockets locais:
+Otimizado para rodar como banco estritamente em memória, com baixo consumo de RAM (~32 MB de cache máximo), sockets locais e **RDB desativado** para evitar gravações periódicas no eMMC:
 
 ```conf
 # Redis configuration for Unbound cachedb
@@ -289,6 +300,9 @@ protected-mode yes
 user default on nopass ~* &* +@all
 
 # Persistence: completely disabled
+# Sem esta linha o Redis usa o default "3600 1 300 100 60 10000"
+# e grava ~10 MB em dump.rdb a cada ~5 minutos no eMMC.
+save ""
 appendonly no
 dir /data
 dbfilename dump.rdb
@@ -363,7 +377,7 @@ docker compose down && docker compose up -d
 
 ### Monitorar o Cache do Redis
 
-Você pode consultar em tempo real a quantidade de entradas persistidas no cache do Redis executando:
+Você pode consultar em tempo real a quantidade de entradas no cache do Redis executando:
 ```bash
 docker exec unbound-db redis-cli -s /run/redis/redis.sock DBSIZE
 ```
@@ -403,6 +417,26 @@ uci set firewall.@rule[-1].dest_port='53'
 ---
 
 ## 🛠️ Solução de Problemas
+
+### Journals systemd gigantes nos LXCs (eMMC)
+
+Os LXCs com systemd (`dns01`, `dns02`, `unbound`, `netutils`) não tinham limite de journal no `/etc/systemd/journald.conf`. Em Dez/2026 cada um acumulava ~480–515 MB (`netutils` 68 MB), quase 1,5 GB no total, desgastando a eMMC do NanoPi. O journal não é usado pelo serviço em si (os logs do Unbound vão para o stdout do Docker).
+
+Correção (aplicada dentro de cada LXC systemd):
+
+```bash
+mkdir -p /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/99-size-limit.conf <<'EOF'
+[Journal]
+SystemMaxUse=50M
+RuntimeMaxUse=50M
+EOF
+journalctl --vacuum-size=50M
+systemctl restart systemd-journald
+journalctl --disk-usage   # ~50M ou menos
+```
+
+Resultado: `dns01` 485→49 MB, `dns02` 480→48 MB, `unbound` 515→49 MB, `netutils` 68→46 MB (~1,36 GB liberados).
 
 ### DNSSEC Falha no Boot (Problema de Relógio/NTP)
 

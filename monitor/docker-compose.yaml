@@ -37,7 +37,10 @@ services:
     environment:
       - IFACES=eth0
       - TZ=America/Sao_Paulo
-      - TIMEOUT=120
+      # TIMEOUT = segundos entre varreduras do WatchYourLAN (default 120).
+      # 300s reduz os picos de arp-scan que colocam a interface em modo
+      # promíscuo a cada ~2 min (visível no dmesg) e acordam a CPU1.
+      - TIMEOUT=300
       - GUIIP=10.10.10.28
       - GUIPORT=8840
       - SHOUTRRR_URL="" # Opcional: Telegram/Discord webhook

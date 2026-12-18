@@ -2,7 +2,7 @@ services:
   technitium:
     # Imagem fixa (evita mudanças inesperadas em updates)
     # image: technitium/dns-server:15.4.0
-    image: technitium/dns-server:15.6.1
+    image: technitium/dns-server:15.6.2
 
     # Nome do container (facilita debug/logs)
     container_name: dns01

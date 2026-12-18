@@ -1,0 +1,16 @@
+# LXC vpn (10.10.10.23) - Soyoz / WireGuard OCI
+
+services:
+  slskd:
+    image: docker.io/slskd/slskd:latest
+    container_name: slskd
+    restart: unless-stopped
+    network_mode: host # Usa diretamente a interface wg0 e a pilha de rede do LXC vpn
+    env_file:
+      - .env
+    environment:
+      - SLSKD_REMOTE_CONFIGURATION=true
+    volumes:
+      - ./config:/app/config:Z
+      - ${MUSIC_BASE_PATH}/downloads:/app/downloads:Z
+      - ${MUSIC_BASE_PATH}/share-temp:/app/share-temp:Z

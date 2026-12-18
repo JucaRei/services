@@ -1,5 +1,5 @@
 # ==============================================================================
-# Docker Compose - Unbound + Redis DNS recursivo com cache persistente
+# Docker Compose - Unbound + Redis DNS recursivo com cache em memória (RDB desativado)
 # Otimizado para NanoPi R3S (Debian Trixie / OpenWRT) rodando sob LXC unprivileged
 # ==============================================================================
 
@@ -21,7 +21,7 @@ services:
     #    limits:
     #      memory: 16M
 
-  # Banco Redis atuando estritamente em memória com cache persistente via Unix Socket.
+  # Banco Redis atuando estritamente em memória via Unix Socket (sem RDB).
   unbound-db:
     container_name: unbound-db
     image: redis:alpine
@@ -40,6 +40,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    # Rotação no próprio compose (não depende de /etc/docker/daemon.json):
+    # containers criados antes de um log-opts no daemon.json não herdam a regra.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     #deploy:
     #  resources:
     #    limits:
@@ -105,6 +112,13 @@ services:
       timeout: 30s
       retries: 5
       start_period: 15s
+    # Rotação definida no compose para valer já na recriação do container.
+    # O container antigo (criado antes do daemon.json) não herdava max-size.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     #deploy:
     #  resources:

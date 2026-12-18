@@ -3,6 +3,11 @@ services:
     image: ghcr.io/finsys/hawser:latest
     container_name: hawser
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       - TOKEN=9hUr1BULPZRi-Gf-gGaPU601aN4ef39e7kWiVIxX-BI
       - DOCKHAND_SERVER_URL=ws://10.10.10.135:7272/api/hawser/connect # Altere para o IP e porta do Dockhand (ou wss:// se tiver domínio/SSL)

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Aplica os limites lxc.cgroup2.* do config do LXC no cgroup2 do container.
+# Necessario no OpenWrt porque lxc-auto monta o hierarchy legado
+# /sys/fs/cgroup/systemd; o LXC detecta "legacy cgroup system" e ignora os
+# limites cgroup2 no start (WARN: Ignoring cgroup2 limits on legacy cgroup system).
+name="$1"
+[ -n "$name" ] || exit 0
+cfg="/opt/lxc/$name/config"
+cg="/sys/fs/cgroup/lxc.payload.$name"
+[ -r "$cfg" ] && [ -d "$cg" ] || exit 0
+while IFS= read -r line; do
+  case "$line" in
+    lxc.cgroup2.*=*) ;;
+    *) continue ;;
+  esac
+  key=${line#lxc.cgroup2.}
+  key=${key%%=*}
+  key=$(printf '%s' "$key" | tr -d ' \t\r')
+  val=$(printf '%s' "$line" | sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//')
+  if [ -e "$cg/$key" ]; then
+    printf '%s\n' "$val" > "$cg/$key" 2>/dev/null || true
+  fi
+done < "$cfg"

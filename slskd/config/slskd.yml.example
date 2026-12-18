@@ -1,0 +1,24 @@
+soulseek:
+  username: ${SLSKD_USERNAME}
+  password: ${SLSKD_PASSWORD}
+  listen_port: 50300
+
+shares:
+  directories:
+    - /app/share-temp
+
+directories:
+  downloads: /app/downloads
+  incomplete: /app/downloads/incomplete
+
+limits:
+  upload:
+    slots: 2
+    speed_limit: 250 # Limita upload a ~250 KB/s para poupar a OCI
+
+web:
+  port: 5030
+  authentication:
+    disabled: false
+    username: ${SLSKD_WEB_USER}
+    password: ${SLSKD_WEB_PASS}
