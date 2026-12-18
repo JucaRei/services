@@ -5,6 +5,7 @@ services:
     build:
       context: .
       dockerfile: Containerfile
+      network: host
     image: localhost/slskd-ffmpeg:latest
     container_name: slskd
     restart: unless-stopped
@@ -16,8 +17,9 @@ services:
       - .env
     environment:
       - SLSKD_REMOTE_CONFIGURATION=true
+      - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
     volumes:
       - ./config:/app/config:Z
-      - ${MUSIC_BASE_PATH}/downloads:/app/downloads
-      - ${MUSIC_BASE_PATH}/share-temp:/app/share-temp
-      - ${MUSIC_BASE_PATH}/library:/app/library
+      - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/downloads:/app/downloads
+      - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/share-temp:/app/share-temp
+      - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/library:/app/library
