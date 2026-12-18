@@ -10,6 +10,4 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
 EXPOSE 5030 50300 50301
 
 ENTRYPOINT ["./slskd"]
-EOF
 
-env BUILDAH_ISOLATION=chroot podman build --network=host -t localhost/slskd-ffmpeg:latest -f Containerfile .
