@@ -1,16 +1,23 @@
-# LXC vpn (10.10.10.23) - Soyoz / WireGuard OCI
+# Proxmox LXC (10.10.10.230) - Rootless Podman (juca) -> Gateway 10.10.10.23
 
 services:
   slskd:
-    image: docker.io/slskd/slskd:latest
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/slskd-ffmpeg:latest
     container_name: slskd
     restart: unless-stopped
-    network_mode: host # Usa diretamente a interface wg0 e a pilha de rede do LXC vpn
+    ports:
+      - "5030:5030"
+      - "50300:50300"
+      - "50301:50301"
     env_file:
       - .env
     environment:
       - SLSKD_REMOTE_CONFIGURATION=true
     volumes:
       - ./config:/app/config:Z
-      - ${MUSIC_BASE_PATH}/downloads:/app/downloads:Z
-      - ${MUSIC_BASE_PATH}/share-temp:/app/share-temp:Z
+      - ${MUSIC_BASE_PATH}/downloads:/app/downloads
+      - ${MUSIC_BASE_PATH}/share-temp:/app/share-temp
+      - ${MUSIC_BASE_PATH}/library:/app/library

@@ -22,3 +22,12 @@ web:
     disabled: false
     username: ${SLSKD_WEB_USER}
     password: ${SLSKD_WEB_PASS}
+
+integration:
+  scripts:
+    flac_to_opus:
+      on:
+        - DownloadDirectoryComplete
+      run:
+        executable: /bin/sh
+        args: /app/config/scripts/flac2opus.sh
