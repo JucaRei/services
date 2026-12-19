@@ -33,6 +33,16 @@ slskd/.env
 slskd/config/slskd.yml
 slskd/data/*
 !slskd/data/.gitkeep
+droppedneedle/.env
+droppedneedle/admin-credentials.txt
+droppedneedle/cache/*
+!droppedneedle/cache/.gitkeep
+droppedneedle/config/*
+!droppedneedle/config/.gitkeep
+droppedneedle/plugins/*
+!droppedneedle/plugins/.gitkeep
+droppedneedle/imports/*
+!droppedneedle/imports/.gitkeep
 navidrome/.env
 navidrome/data/
 ansible/inventory.ini

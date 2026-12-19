@@ -23,6 +23,14 @@ web:
   port: 5030
   authentication:
     disabled: false
+    # Chave de API para o DroppedNeedle (e outros clientes da API v0).
+    # Substitua por uma chave aleatoria de 16 a 255 caracteres; o CIDR limita
+    # o uso da chave a chamadas locais (DroppedNeedle na mesma LXC/host net).
+    api_keys:
+      droppedneedle:
+        key: change-me-long-random-api-key
+        role: readwrite
+        cidr: 127.0.0.1/32,::1/128
 
 # Schema atual do slskd: a chave é integrations (plural)
 integrations:

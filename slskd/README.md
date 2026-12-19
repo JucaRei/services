@@ -10,8 +10,17 @@ Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
 > Equivalente, neste homelab, ao bloco `slskd + Gluetun` do fluxo de
 > referência (DroppedNeedle / sonic-bridge / Navidrome / Jellyfin): o
 > isolamento de rede é feito pelo túnel WireGuard do gateway OCI em vez do
-> Gluetun. Futuramente, DroppedNeedle ou sonic-bridge podem usar a API web do
-> `slskd` (`:5030`) e a pasta `library` como backend.
+> Gluetun. O DroppedNeedle está integrado na mesma LXC (`10.10.10.230`) via
+> API web/API v0 do `slskd` (`:5030`), usando a pasta `library` como raiz
+> gerenciada. Veja `../droppedneedle/README.md`.
+>
+> Atenção: o hook `flac2opus.sh` move o resultado convertido diretamente
+> para `library` e apaga o download original. Isso mantém o fluxo manual do
+> `slskd` (download → Opus 128k VBR em `library`), mas solicitações
+> automáticas feitas pelo DroppedNeedle não conseguem concluir o import,
+> porque ele espera os arquivos em `downloads` e sua receita de qualidade
+> automática só aceita FLAC/MP3. O README do DroppedNeedle detalha a
+> limitação e as opções de fluxo.
 
 ---
 
@@ -50,9 +59,9 @@ Soulseek <-> wg0 (OCI) <-> LXC 10.10.10.230:50300/50301
 | --- | --- |
 | `Containerfile` | Imagem Alpine multi-stage: baixa o release oficial `linux-musl` do `slskd` (`SLSKD_VERSION`, `SLSKD_ARCH`) — a imagem oficial `slskd/slskd` usa binário glibc cujo SQLite exige `fcntl64`, ausente no `gcompat` do Alpine — e instala `ffmpeg`, `jq`, `libgcc`, `libstdc++`, `tini` e `tzdata`. Define `SLSKD_APP_DIR=/app` e os demais `ENV`. |
 | `entrypoint.sh` | Cria os diretórios dos binds (que ocultam os da imagem) antes de executar `./slskd`. |
-| `docker-compose.yaml` | Orquestração Podman rootless, portas, volumes, healthcheck e `SLSKD_CONFIG=/app/config/slskd.yml`. |
+| `docker-compose.yaml` | Orquestração Podman rootless com `network_mode: host` (evita o `pasta` travando no LXC), volumes, healthcheck e `SLSKD_CONFIG=/app/config/slskd.yml`. |
 | `.env.example` | Modelo de `.env` (credenciais e `MUSIC_BASE_PATH`). |
-| `config/slskd.yml.example` | Configuração no schema atual (`integrations` e `transfers.upload`), **sem** interpolação de variáveis. |
+| `config/slskd.yml.example` | Configuração no schema atual (`integrations`, `transfers.upload` e `web.authentication.api_keys`), **sem** interpolação de variáveis. |
 | `config/scripts/flac2opus.sh` | Hook de pós-download: converte `.flac` → `.opus` 128k VBR, valida com `ffprobe`, apaga o `.flac` só após sucesso e remove diretórios vazios. |
 
 ### Credenciais
@@ -66,6 +75,12 @@ passadas pelo `.env` diretamente com os nomes de ambiente que o `slskd` lê:
 | `SLSKD_USERNAME` / `SLSKD_PASSWORD` | Login da Web UI / API |
 | `MUSIC_BASE_PATH` | Base dos binds do Transpeed (padrão `/mnt/transpeed1/Music`) |
 
+A chave de API usada pelo DroppedNeedle fica em `config/slskd.yml`
+(`web.authentication.api_keys.droppedneedle.key`), porque o `slskd` também
+não interpola ambiente nessa parte do YAML. Ela não é versionada; o
+`slskd.yml.example` traz apenas um placeholder. O `cidr` restringe a chave a
+`127.0.0.1/32,::1/128` (o DroppedNeedle roda na mesma LXC, com host network).
+
 ---
 
 ## Deploy / Atualização no LXC
@@ -73,7 +88,7 @@ passadas pelo `.env` diretamente com os nomes de ambiente que o `slskd` lê:
 No LXC `10.10.10.230`:
 
 ```sh
-cd ~/workspace/services/slskd
+cd ~/workspace/lab/services/slskd
 
 # 1. Criar .env e slskd.yml na primeira vez (ou ajustar os existentes)
 cp -n .env.example .env
@@ -89,15 +104,24 @@ mkdir -p data \
 # 3. Garantir permissão de execução do hook
 chmod +x config/scripts/flac2opus.sh
 
-# 4. Subir/recompilar
-podman-compose up -d --build
-# (ou: podman compose up -d --build)
+# 4. Compilar a imagem e subir o compose
+#    (isolation chroot é obrigatório no Podman rootless dentro desta LXC;
+#     o pasta do Podman trava, por isso o compose usa network_mode: host)
+podman build --isolation chroot --network host \
+  -t localhost/slskd-ffmpeg:latest -f Containerfile .
+podman-compose up -d
 
 # 5. Verificar
 podman ps
 podman logs -f slskd
 curl -s http://127.0.0.1:5030/health
 ```
+
+O compose usa `network_mode: host`: o `slskd` escuta direto na LXC em
+`5030` (HTTP/Web UI), `5031` (HTTPS self-signed) e `50300` (Soulseek). Não há
+mapeamento `ports:` do Podman; o DNAT da OCI deve apontar para
+`10.10.10.230`. Em rootless Podman neste LXC, o backend `pasta` trava; por
+isso não use rede bridge do Podman para este serviço.
 
 Ao atualizar uma instalação existente, confira:
 
@@ -108,6 +132,9 @@ Ao atualizar uma instalação existente, confira:
 3. `.env` aponta `MUSIC_BASE_PATH=/mnt/transpeed1/Music`.
 4. O compose sobe com `SLSKD_CONFIG=/app/config/slskd.yml`; sem isso o
    `slskd` procuraria o YAML em outro caminho (por exemplo `/app/slskd.yml`).
+5. `slskd.yml` tem `web.authentication.api_keys.droppedneedle.key` com uma
+   chave real (16–255 caracteres) e `role: readwrite`; a chave precisa bater
+   com a cadastrada no DroppedNeedle (URL `http://127.0.0.1:5030`).
 
 Para atualizar a versão do binário, ajuste `ARG SLSKD_VERSION` no
 `Containerfile` (ou passe `--build-arg SLSKD_VERSION=<tag>`); em hosts ARM,
@@ -151,3 +178,9 @@ Bitrate configurável pelo ambiente do container, por exemplo
   o mapeamento de UID do LXC/Podman rootless; não use `:Z` nesses binds.
 - **Porta Soulseek:** a `50300` é a porta de escuta; garanta que o DNAT na OCI
   aponte para `10.10.10.230` e que o tráfego do LXC saia pela `wg0`.
+- **Podman travando em `pasta`/`crun`:** mate os processos pendentes
+  (`podman`, `pasta`, `crun`, `conmon`), use `podman build --isolation chroot`
+  e mantenha `network_mode: host` no compose. Não rode `podman-compose` com
+  build sem `--isolation chroot`.
+- **Vários `podman ps`/`start` pendurados:** processos antigos seguram locks
+  de storage/rede; encerre-os antes de subir o serviço.

@@ -1,0 +1,41 @@
+# podman-compose 1.2 usa um pod por projeto por padrão; userns_mode keep-id
+# não pode ser combinado com pod. x-podman é ignorado pelo Docker Compose.
+x-podman:
+  in_pod: false
+
+# Proxmox LXC (10.10.10.230) - Rootless Podman (juca)
+# DroppedNeedle fala com o slskd em http://127.0.0.1:5030 (rede host).
+services:
+  droppedneedle:
+    image: docker.io/droppedneedle/droppedneedle:latest
+    container_name: droppedneedle
+    restart: unless-stopped
+    # Host network: acessa o slskd em 127.0.0.1:5030 e expõe a UI em :8688
+    # sem depender da rede bridge/pasta do Podman rootless (que trava no LXC).
+    network_mode: host
+    # keep-id mapeia o UID 1000 do container para o UID 1000 do host (juca),
+    # então config/cache/plugins/imports locais ficam legíveis no host.
+    userns_mode: keep-id
+    env_file:
+      - .env
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - UMASK=027
+      - PORT=8688
+      - SLSKD_DOWNLOADS_PATH=/data/downloads
+    volumes:
+      # Diretórios locais (rootfs da LXC): o SQLite/cache nunca deve ir para CIFS.
+      - ./config:/app/config:Z
+      - ./cache:/app/cache:Z
+      - ./plugins:/app/plugins:Z
+      - ./imports:/app/imports:Z
+      # CIFS do Transpeed: um único bind em /data evita binds aninhados.
+      # Sem :Z (CIFS não suporta relabel SELinux).
+      - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}:/data:rw
+    healthcheck:
+      test: ["CMD-SHELL", "droppedneedle --health-check >/dev/null"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 3

@@ -10,19 +10,17 @@ services:
     image: localhost/slskd-ffmpeg:latest
     container_name: slskd
     restart: unless-stopped
-    ports:
-      - "5030:5030"
-      - "50300:50300"
-      - "50301:50301"
+    # network_mode host evita o `pasta` do Podman rootless, que trava
+    # dentro deste LXC unprivileged; o slskd escuta direto em 5030/5031/50300.
+    network_mode: host
     env_file:
       - .env
     environment:
       - SLSKD_APP_DIR=/app
       - SLSKD_CONFIG=/app/config/slskd.yml
-      - SLSKD_REMOTE_CONFIGURATION=true
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:5030/health"]
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:5030/health >/dev/null"]
       interval: 60s
       timeout: 3s
       start_period: 30s
