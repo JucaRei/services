@@ -17,10 +17,21 @@ services:
     env_file:
       - .env
     environment:
+      - SLSKD_APP_DIR=/app
+      - SLSKD_CONFIG=/app/config/slskd.yml
       - SLSKD_REMOTE_CONFIGURATION=true
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:5030/health"]
+      interval: 60s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
     volumes:
+      # Apenas diretórios locais usam :Z. Os binds do CIFS/Transpeed não devem
+      # receber relabel SELinux (e o CIFS não suporta).
       - ./config:/app/config:Z
+      - ./data:/app/data:Z
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/downloads:/app/downloads
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/share-temp:/app/share-temp
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/library:/app/library

@@ -1,13 +1,51 @@
-FROM docker.io/slskd/slskd:latest AS slskd-src
+ARG SLSKD_VERSION=0.26.2
+ARG SLSKD_ARCH=x64
+
+# O binário oficial da imagem slskd/slskd é vinculado contra glibc e carrega
+# libe_sqlite3.so glibc (que exige fcntl64, ausente no gcompat do Alpine).
+# Por isso usamos o release linux-musl oficial, compatível nativamente com Alpine.
+FROM docker.io/library/alpine:latest AS slskd-src
+ARG SLSKD_VERSION
+ARG SLSKD_ARCH
+
+RUN apk add --no-cache ca-certificates unzip \
+    && wget -q -O /tmp/slskd.zip \
+       "https://github.com/slskd/slskd/releases/download/${SLSKD_VERSION}/slskd-${SLSKD_VERSION}-linux-musl-${SLSKD_ARCH}.zip" \
+    && mkdir -p /out \
+    && unzip -q /tmp/slskd.zip -d /out \
+    && rm -f /tmp/slskd.zip
+
 FROM docker.io/library/alpine:latest
 
-RUN apk add --no-cache ffmpeg jq libstdc++ libgcc ca-certificates gcompat
+RUN apk add --no-cache \
+    ca-certificates \
+    ffmpeg \
+    jq \
+    libgcc \
+    libstdc++ \
+    tini \
+    tzdata
 
 WORKDIR /app
-COPY --from=slskd-src /slskd /app
+COPY --from=slskd-src /out /app
+COPY entrypoint.sh /usr/local/bin/slskd-entrypoint.sh
+RUN chmod +x /usr/local/bin/slskd-entrypoint.sh
 
-ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
-EXPOSE 5030 50300 50301
+ENV SHELL=/bin/sh \
+    SLSKD_APP_DIR=/app \
+    SLSKD_HTTP_PORT=5030 \
+    SLSKD_HTTPS_PORT=5031 \
+    SLSKD_SLSK_LISTEN_PORT=50300 \
+    SLSKD_UMASK=0022 \
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true \
+    DOTNET_EnableDiagnostics=0 \
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR=/.net \
+    DOTNET_gcServer=0 \
+    DOTNET_gcConcurrent=1
 
-ENTRYPOINT ["./slskd"]
+RUN mkdir -p /.net /app/data /app/downloads /app/share-temp /app/library \
+    && chmod 777 /.net
 
+EXPOSE 5030 5031 50300 50301
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/slskd-entrypoint.sh"]

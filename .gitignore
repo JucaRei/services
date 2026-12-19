@@ -31,6 +31,8 @@ attic/data/
 # Music Stack & Ansible secrets
 slskd/.env
 slskd/config/slskd.yml
+slskd/data/*
+!slskd/data/.gitkeep
 navidrome/.env
 navidrome/data/
 ansible/inventory.ini

@@ -1,6 +1,8 @@
+# Credenciais (Soulseek e Web UI) vêm apenas das variáveis de ambiente do
+# .env: SLSKD_SLSK_USERNAME, SLSKD_SLSK_PASSWORD, SLSKD_USERNAME e
+# SLSKD_PASSWORD. O slskd NÃO interpola ${VAR} dentro deste arquivo YAML.
+
 soulseek:
-  username: ${SLSKD_USERNAME}
-  password: ${SLSKD_PASSWORD}
   listen_port: 50300
 
 shares:
@@ -11,19 +13,19 @@ directories:
   downloads: /app/downloads
   incomplete: /app/downloads/incomplete
 
-limits:
+# Schema atual do slskd: limites ficam em transfers.upload
+transfers:
   upload:
     slots: 2
-    speed_limit: 250 # Limita upload a ~250 KB/s para poupar a OCI
+    speed_limit: 250 # KiB/s (limita upload a ~250 KB/s para poupar a OCI)
 
 web:
   port: 5030
   authentication:
     disabled: false
-    username: ${SLSKD_WEB_USER}
-    password: ${SLSKD_WEB_PASS}
 
-integration:
+# Schema atual do slskd: a chave é integrations (plural)
+integrations:
   scripts:
     flac_to_opus:
       on:
