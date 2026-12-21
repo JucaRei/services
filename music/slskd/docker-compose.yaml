@@ -1,5 +1,9 @@
-# Proxmox LXC (10.10.10.230) - Rootless Podman (juca) -> Gateway 10.10.10.23
+# podman-compose 1.2 usa um pod por projeto por padrão; userns_mode keep-id
+# não pode ser combinado com pod. x-podman é ignorado pelo Docker Compose.
+x-podman:
+  in_pod: false
 
+# Proxmox LXC (10.10.10.230) - Rootless Podman (juca) -> Gateway 10.10.10.23
 services:
   slskd:
     build:
@@ -13,6 +17,7 @@ services:
     # network_mode host evita o `pasta` do Podman rootless, que trava
     # dentro deste LXC unprivileged; o slskd escuta direto em 5030/5031/50300.
     network_mode: host
+    userns_mode: keep-id
     env_file:
       - .env
     environment:
