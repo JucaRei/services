@@ -43,8 +43,11 @@ ENV SHELL=/bin/sh \
     DOTNET_gcServer=0 \
     DOTNET_gcConcurrent=1
 
-RUN mkdir -p /.net /app/data /app/downloads /app/share-temp /app/library \
-    && chmod 777 /.net
+RUN mkdir -p /.net /app/data /app/downloads /app/share-temp /app/library /app/logs \
+    && chmod 777 /.net \
+    && chown -R 1000:1000 /app
+
+USER 1000:1000
 
 EXPOSE 5030 5031 50300 50301
 
