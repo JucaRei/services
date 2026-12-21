@@ -4,7 +4,8 @@ Componente de download do fluxo de música self-hosted: o `slskd` roda no LXC
 `10.10.10.230` (Proxmox `soyoz`), com Podman rootless, e sai para a rede
 Soulseek exclusivamente pelo túnel WireGuard da OCI (`155.181.176.184`).
 Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
-`.flac` para `.opus` (128k VBR) e entrega a biblioteca em
+`.flac` para `.opus` (128k VBR) no mesmo diretório de `downloads`; o
+DroppedNeedle importa e tagueia o `.opus` em
 `/mnt/transpeed1/Music/library`, de onde Navidrome e Jellyfin fazem o scan.
 
 > Equivalente, neste homelab, ao bloco `slskd + Gluetun` do fluxo de
@@ -14,13 +15,10 @@ Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
 > API web/API v0 do `slskd` (`:5030`), usando a pasta `library` como raiz
 > gerenciada. Veja `../droppedneedle/README.md`.
 >
-> Atenção: o hook `flac2opus.sh` move o resultado convertido diretamente
-> para `library` e apaga o download original. Isso mantém o fluxo manual do
-> `slskd` (download → Opus 128k VBR em `library`), mas solicitações
-> automáticas feitas pelo DroppedNeedle não conseguem concluir o import,
-> porque ele espera os arquivos em `downloads` e sua receita de qualidade
-> automática só aceita FLAC/MP3. O README do DroppedNeedle detalha a
-> limitação e as opções de fluxo.
+> O fluxo FLAC → Opus é aceito na importação automática do DroppedNeedle
+> (patch `../droppedneedle/patches/opus-import.patch`): o `.opus` fica em
+> `downloads` e é importado para `library` sem conversão posterior para
+> `.m4a`.
 
 ---
 
@@ -42,11 +40,11 @@ Soulseek <-> wg0 (OCI) <-> LXC 10.10.10.230:50300/50301
                                   │
                                   ├─ web/API :5030
                                   ├─ /mnt/transpeed1/Music/downloads
+                                  │       └─ hook flac2opus.sh (FLAC -> Opus 128k VBR in-place)
                                   ├─ /mnt/transpeed1/Music/share-temp
                                   └─ /mnt/transpeed1/Music/library
                                                │
-                                     hook flac2opus.sh
-                                     (FLAC -> Opus 128k VBR)
+                                     DroppedNeedle (import .opus)
                                                │
                                      Navidrome / Jellyfin
 ```
@@ -62,7 +60,7 @@ Soulseek <-> wg0 (OCI) <-> LXC 10.10.10.230:50300/50301
 | `docker-compose.yaml` | Orquestração Podman rootless com `network_mode: host` (evita o `pasta` travando no LXC), volumes, healthcheck e `SLSKD_CONFIG=/app/config/slskd.yml`. |
 | `.env.example` | Modelo de `.env` (credenciais e `MUSIC_BASE_PATH`). |
 | `config/slskd.yml.example` | Configuração no schema atual (`integrations`, `transfers.upload` e `web.authentication.api_keys`), **sem** interpolação de variáveis. |
-| `config/scripts/flac2opus.sh` | Hook de pós-download: converte `.flac` → `.opus` 128k VBR, valida com `ffprobe`, apaga o `.flac` só após sucesso e remove diretórios vazios. |
+| `config/scripts/flac2opus.sh` | Hook de pós-download: converte `.flac` → `.opus` 128k VBR no mesmo diretório de `downloads`, valida com `ffprobe`, troca de forma atômica, apaga o `.flac` só após sucesso, restaura em falha e remove diretórios vazios. |
 
 ### Credenciais
 
@@ -146,20 +144,36 @@ ajuste também `SLSKD_ARCH` (`arm64` ou `arm`).
 
 Disparado pelo evento `DownloadDirectoryComplete`:
 
-1. Lê `localDirectoryName` de `SLSKD_SCRIPT_DATA` via `jq` e valida que o
-   caminho está dentro de `/app/downloads`.
-2. Converte cada `.flac` para `${out}.tmp.$$.opus` com:
-   `libopus`, `128k` VBR, `compression_level 10`, preservando metadados.
-3. Valida o temporário com `ffprobe` (codec `opus`, duração > 0 e arquivo não
-   vazio). Só então faz `mv` atômico para `library/.../*.opus` e remove o
-   `.flac` original.
-4. Se o `.opus` final já existir e for um Opus válido, apenas remove o `.flac`
-   residual (idempotência).
-5. Remove diretórios vazios resultantes dentro da pasta baixada.
-6. Em caso de falha, mantém o `.flac` e descarta o temporário.
+1. Lê `localDirectoryName` de `SLSKD_SCRIPT_DATA` via `jq` e valida, por
+   prefixo e por `realpath`, que o caminho está dentro de `/app/downloads`
+   (inclusive contra `..` e links simbólicos).
+2. Para cada `.flac` (ignorando arquivos ocultos):
+   - se o `.opus` final já existir e for um Opus válido, remove apenas o
+     `.flac` residual (idempotência);
+   - renomeia o `.flac` de entrada para um nome oculto
+     `.{name}.flac2opus.$$.tmp`, para que o DroppedNeedle não o veja durante
+     a conversão;
+   - converte para um temporário oculto no mesmo diretório
+     `.${stem}.opus.tmp.$$.opus` com `libopus`, `128k` VBR,
+     `compression_level 10`, preservando metadados;
+   - valida o temporário com `ffprobe` (codec `opus`, duração > 0 e arquivo
+     não vazio);
+   - só então faz `mv` atômico para o `.opus` final no mesmo diretório e
+     remove o `.flac` oculto; em falha/sinal, descarta o temporário e restaura
+     o `.flac` original.
+3. Remove diretórios vazios resultantes dentro da pasta baixada (inclusive a
+   própria pasta do download se ficar vazia), sem apagar `/app/downloads`.
+4. O `.opus` permanece em `downloads`; o DroppedNeedle o importa e tagueia
+   para `library` (sem conversão para `.m4a`).
 
 Bitrate configurável pelo ambiente do container, por exemplo
 `OPUS_BITRATE=96k`; o padrão é `128k`.
+
+Os 112 `.flac` de `/mnt/transpeed1/Music/share-temp` foram convertidos
+in-place para `.opus` 128k VBR com a mesma receita (`ffmpeg -c:a libopus -b:a
+128k -vbr on -compression_level 10`), validados um a um com `ffprobe` antes de
+apagar o `.flac`. Os 42 `.m4a`, 2 `.mp3` e `playlist.m3u` existentes foram
+mantidos.
 
 ---
 

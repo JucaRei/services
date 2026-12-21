@@ -1,0 +1,989 @@
+diff --git i/server/acquire/src/landing/quality.rs w/server/acquire/src/landing/quality.rs
+index a7e1f05..57edb1b 100644
+--- i/server/acquire/src/landing/quality.rs
++++ w/server/acquire/src/landing/quality.rs
+@@ -15,6 +15,29 @@ const LOSSLESS: [&str; 4] = ["flac", "wav", "ape", "wv"];
+ /// Containers that are lossless only with a bit depth (ALAC).
+ const MP4_FAMILY: [&str; 3] = ["m4a", "mp4", "m4b"];
+ 
++/// Opus VBR at the configured 128 kbps measures a little above/below its
++/// target; accept it in the top lossy band from 112 kbps upwards, so the
++/// converted download matches the MP3 320 kbps entry in the recipe.
++fn opus_tier(bitrate_kbps: Option<u32>) -> &'static str {
++    match bitrate_kbps.unwrap_or(0) {
++        rate if rate >= 112 => "mp3_320",
++        rate if rate >= 80 => "mp3_256",
++        rate if rate >= 48 => "mp3_192",
++        _ => "low",
++    }
++}
++
++/// The MP3 bitrate band an Opus file stands in for, so the saved recipe's
++/// MP3 entries can judge it without a separate Opus format.
++fn opus_equivalent_mp3_kbps(bitrate_kbps: i32) -> i64 {
++    match bitrate_kbps {
++        rate if rate >= 112 => 320,
++        rate if rate >= 80 => 256,
++        rate if rate >= 48 => 192,
++        rate => i64::from(rate.max(16)),
++    }
++}
++
+ /// The tier one file reaches.
+ pub fn tier_for(format: &str, bitrate_kbps: Option<u32>, bit_depth: Option<u8>) -> &'static str {
+     if LOSSLESS.iter().any(|fmt| format.eq_ignore_ascii_case(fmt)) {
+@@ -27,6 +50,9 @@ pub fn tier_for(format: &str, bitrate_kbps: Option<u32>, bit_depth: Option<u8>)
+     {
+         return "lossless";
+     }
++    if format.eq_ignore_ascii_case("opus") {
++        return opus_tier(bitrate_kbps);
++    }
+     match bitrate_kbps.unwrap_or(0) {
+         rate if rate >= 320 => "mp3_320",
+         rate if rate >= 256 => "mp3_256",
+@@ -76,12 +102,13 @@ fn flac_ceiling(quality: RecipeQuality) -> Option<(usize, i64, i64)> {
+     }
+ }
+ 
+-/// Whether the recipe has any entry of `format`, the name a landed file or
+-/// a search result reads by. Anything but FLAC and MP3 never has one.
++/// Whether the recipe lists `format`, the name a landed file or a search
++/// result reads by. Opus is judged by the recipe's MP3 entries as the
++/// equivalent lossy band. Anything else never has one.
+ pub fn names_format(recipe: &[QualityRecipeEntry], format: &str) -> bool {
+     let wanted = if format.eq_ignore_ascii_case("flac") {
+         RecipeFormat::Flac
+-    } else if format.eq_ignore_ascii_case("mp3") {
++    } else if format.eq_ignore_ascii_case("mp3") || format.eq_ignore_ascii_case("opus") {
+         RecipeFormat::Mp3
+     } else {
+         return false;
+@@ -106,8 +133,14 @@ pub fn recipe_fit(
+     if !names_format(recipe, format) {
+         return RecipeFit::Outside;
+     }
+-    if format.eq_ignore_ascii_case("mp3") {
+-        let Some(bitrate) = bitrate_kbps.map(i64::from) else {
++    if format.eq_ignore_ascii_case("mp3") || format.eq_ignore_ascii_case("opus") {
++        let Some(bitrate) = bitrate_kbps.map(|rate| {
++            if format.eq_ignore_ascii_case("opus") {
++                opus_equivalent_mp3_kbps(rate)
++            } else {
++                i64::from(rate)
++            }
++        }) else {
+             return RecipeFit::Unshown;
+         };
+         return recipe
+@@ -235,7 +268,8 @@ mod tests {
+         );
+         let rows: &[Row<'_>] = &[
+             (&default, "ogg", Some(320), None, None, Outside),
+-            (&default, "opus", Some(320), None, None, Outside),
++            (&default, "opus", Some(128), None, None, Step(1)),
++            (&default, "opus", Some(64), None, None, Outside),
+             (&default, "m4a", None, Some(16), None, Outside),
+             (&default, "wav", None, Some(16), Some(44_100), Outside),
+             (&default, "dsf", None, Some(1), Some(2_822_400), Outside),
+@@ -314,6 +348,7 @@ mod tests {
+         assert_eq!(tier_for("m4a", Some(256), None), "mp3_256", "tier");
+         assert_eq!(tier_for("m4a", Some(900), Some(16)), "lossless", "tier");
+         assert_eq!(tier_for("mp3", Some(320), None), "mp3_320", "tier");
++        assert_eq!(tier_for("opus", Some(128), None), "mp3_320", "tier");
+         assert_eq!(tier_for("ogg", Some(160), None), "low", "tier");
+         assert_eq!(
+             worst(["lossless", "mp3_256", "mp3_320"]),
+diff --git i/server/acquire/src/landing/specs.rs w/server/acquire/src/landing/specs.rs
+index 034c636..5467e81 100644
+--- i/server/acquire/src/landing/specs.rs
++++ w/server/acquire/src/landing/specs.rs
+@@ -1737,6 +1737,10 @@ fn path_names_artist(target: &Target, found: &FoundRelease, landing: &Landing) -
+ /// and nothing above it is.
+ fn remote_folders(remote_names: &[String], file: &str) -> Vec<String> {
+     let file = fold(file);
++    // slskd advertises the FLAC it downloaded while the local hook converts
++    // it in place to Opus; the remote path's folders still describe it.
++    // `fold` drops the dot, so match the folded extensions.
++    let converted_flac = file.strip_suffix("opus").map(|stem| format!("{stem}flac"));
+     remote_names
+         .iter()
+         .filter(|name| !std::path::Path::new(name.as_str()).has_root())
+@@ -1746,11 +1750,16 @@ fn remote_folders(remote_names: &[String], file: &str) -> Vec<String> {
+                 .filter(|part| !part.is_empty())
+                 .collect();
+             match parts.split_last() {
+-                Some((last, folders)) if fold(last) == file => folders
+-                    .iter()
+-                    .filter(|part| !part.starts_with("@@"))
+-                    .map(|part| (*part).to_owned())
+-                    .collect(),
++                Some((last, folders))
++                    if fold(last) == file
++                        || converted_flac.as_deref() == Some(fold(last).as_str()) =>
++                {
++                    folders
++                        .iter()
++                        .filter(|part| !part.starts_with("@@"))
++                        .map(|part| (*part).to_owned())
++                        .collect()
++                }
+                 _ => Vec::new(),
+             }
+         })
+@@ -2232,6 +2241,11 @@ mod tests {
+             vec!["Music", "Portishead", "Singles"],
+             "remote folders"
+         );
++        assert_eq!(
++            remote_folders(&names, "01 - Glory Box.opus"),
++            vec!["Music", "Portishead", "Singles"],
++            "converted opus matches the remote flac folders"
++        );
+         assert!(
+             remote_folders(&names, "02 - Roads.flac").is_empty(),
+             "remote folders"
+diff --git i/server/acquire/src/slskd/locate.rs w/server/acquire/src/slskd/locate.rs
+index ce14d26..54725ac 100644
+--- i/server/acquire/src/slskd/locate.rs
++++ w/server/acquire/src/slskd/locate.rs
+@@ -31,6 +31,33 @@ const MAX_COMPARE_BYTES: u64 = 512 * 1024 * 1024;
+ /// Read size for that comparison.
+ const COMPARE_CHUNK: usize = 64 * 1024;
+ 
++/// Local basename of a FLAC downloaded from slskd: the download hook converts
++/// it to Opus in place. Only `.flac` is converted; a converted file never
++/// resolves back to the original FLAC.
++fn converted_opus_basename(basename: &str) -> Option<String> {
++    let stem_len = basename.len().checked_sub(".flac".len())?;
++    // Compare raw bytes first: slicing a non-ASCII name at a byte offset
++    // that is not a char boundary would panic.
++    if !basename.as_bytes()[stem_len..].eq_ignore_ascii_case(b".flac") {
++        return None;
++    }
++    Some(format!("{}.opus", &basename[..stem_len]))
++}
++
++/// Whether a remote name names a FLAC the hook converts to Opus.
++pub(crate) fn is_opus_conversion(remote_filename: &str) -> bool {
++    remote_filename
++        .split(['/', '\\'])
++        .filter(|part| !part.is_empty() && *part != ".")
++        .next_back()
++        .and_then(converted_opus_basename)
++        .is_some()
++}
++
++fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
++    name.to_string_lossy().starts_with('.')
++}
++
+ /// Locator bound to the configured mounts. Sync filesystem I/O only; the
+ /// repository offloads every call off the async runtime.
+ #[derive(Debug, Clone)]
+@@ -89,11 +116,12 @@ impl Locator {
+         if expected_size <= 0 {
+             return None;
+         }
++        let converted = is_opus_conversion(remote_filename);
+         let path = self.locate_file_inner(username, remote_filename, Some(expected_size), true)?;
+         let meta = std::fs::symlink_metadata(&path).ok()?;
+         if !meta.file_type().is_file()
+             || meta.file_type().is_symlink()
+-            || meta.len() != expected_size as u64
++            || (!converted && meta.len() != expected_size as u64)
+         {
+             return None;
+         }
+@@ -116,9 +144,19 @@ impl Locator {
+         }
+         // The admin's root may be a link; the downloads subfolder may not.
+         let mount = self.downloads.resolve().ok()?;
+-        let basename = parts[parts.len() - 1];
++        let remote_basename = parts[parts.len() - 1];
++        let converted_basename = converted_opus_basename(remote_basename);
++        let converted = converted_basename.is_some();
++        let basename = converted_basename.as_deref().unwrap_or(remote_basename);
+         let normalised_basename = normalised_filename(basename);
+-        let expected_size = size.filter(|size| *size > 0);
++        // A converted download's byte length differs from the advertised FLAC
++        // size: locate it by name alone and verify it as a regular file.
++        let expected_size = if converted {
++            None
++        } else {
++            size.filter(|size| *size > 0)
++        };
++        let require_exact_size = require_exact_size && !converted;
+ 
+         let within_mount = |candidate: &Path| -> Option<PathBuf> {
+             // Never through a link, even one that stays inside the mount.
+@@ -187,7 +225,7 @@ impl Locator {
+         };
+         if let Some(root) = &user_root
+             && let Some(hit) = walk_find_preferring_parents(root, &mount, &parts, &|entry| {
+-                if entry.file_name() != basename {
++                if is_hidden_name(&entry.file_name()) || entry.file_name() != basename {
+                     return false;
+                 }
+                 if require_exact_size {
+@@ -436,11 +474,19 @@ impl Locator {
+                 ));
+             }
+         };
+-        let basename = parts[parts.len() - 1];
++        let remote_basename = parts[parts.len() - 1];
++        let converted_basename = converted_opus_basename(remote_basename);
++        let converted = converted_basename.is_some();
++        let basename_owned = converted_basename.unwrap_or_else(|| remote_basename.to_owned());
++        let basename = basename_owned.as_str();
+         let normalised_basename = normalised_filename(basename);
+-        let expected_size = size
+-            .filter(|size| *size > 0)
+-            .and_then(|size| u64::try_from(size).ok());
++        let expected_size = if converted {
++            None
++        } else {
++            size.filter(|size| *size > 0)
++                .and_then(|size| u64::try_from(size).ok())
++        };
++        let size_gate = expected_size.is_some() || converted;
+         let mounts = [self.downloads.clone()];
+         let mut budget = EntryBudget::new(MAX_WALK_ENTRIES);
+ 
+@@ -540,8 +586,12 @@ impl Locator {
+                     RemovalLookup::NotFound => {}
+                 }
+             }
+-            if expected_size.is_some() {
+-                let required_leaf = (parts.len() >= 2).then_some(parts[parts.len() - 2]);
++            if size_gate {
++                let required_leaf = if parts.len() >= 2 {
++                    Some(parts[parts.len() - 2])
++                } else {
++                    None
++                };
+                 match walk_removal_peer(
+                     &user_root,
+                     required_leaf,
+@@ -570,11 +620,15 @@ impl Locator {
+         // when `parts.len() >= 2`, `{mount}/{leaf}` does not exist as a real
+         // directory, `expected_size.is_some()`, `child` matches a sanitized or
+         // NFC form of `leaf`, and the hit is unique across the mount.
+-        if parts.len() >= 2 && exact_leaf.is_none() && expected_size.is_some() {
++        if parts.len() >= 2 && exact_leaf.is_none() && size_gate {
+             let leaf = parts[parts.len() - 2];
+             let mut children: Vec<PathBuf> = Vec::new();
+             for entry in std::fs::read_dir(&mount)? {
+-                children.push(entry?.path());
++                let entry = entry?;
++                if is_hidden_name(&entry.file_name()) {
++                    continue;
++                }
++                children.push(entry.path());
+             }
+             children.sort();
+             let mut matches: HashSet<PathBuf> = HashSet::new();
+@@ -720,6 +774,9 @@ impl Locator {
+                     );
+                     return None;
+                 }
++                if is_hidden_name(&entry.file_name()) {
++                    continue;
++                }
+                 let Some(resolved) = within_incomplete(&entry.path()) else {
+                     continue;
+                 };
+@@ -885,7 +942,9 @@ fn find_removal_in_real_directory(
+         if !budget.take() {
+             return Ok(RemovalLookup::FailClosed);
+         }
+-        if normalised_filename(&entry.file_name().to_string_lossy()) != normalised_basename {
++        if is_hidden_name(&entry.file_name())
++            || normalised_filename(&entry.file_name().to_string_lossy()) != normalised_basename
++        {
+             continue;
+         }
+         if let Some(hit) = check_removal_candidate(&entry.path(), expected_size, mounts)? {
+@@ -937,6 +996,9 @@ fn walk_removal_peer(
+             if !budget.take() {
+                 return Ok(RemovalLookup::FailClosed);
+             }
++            if is_hidden_name(&entry.file_name()) {
++                continue;
++            }
+             let path = entry.path();
+             let meta = match std::fs::symlink_metadata(&path) {
+                 Ok(meta) => meta,
+@@ -976,6 +1038,7 @@ fn walk_removal_peer(
+ fn sorted_children(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+     let mut children: Vec<PathBuf> = std::fs::read_dir(dir)?
+         .flatten()
++        .filter(|entry| !is_hidden_name(&entry.file_name()))
+         .map(|entry| entry.path())
+         .collect();
+     children.sort();
+@@ -1082,7 +1145,7 @@ fn walk_find_preferring_parents(
+             if seen > MAX_WALK_ENTRIES {
+                 return best.map(|(_, path)| path);
+             }
+-            if is_link(&entry.path()) {
++            if is_hidden_name(&entry.file_name()) || is_link(&entry.path()) {
+                 continue;
+             }
+             let resolved = entry.path().canonicalize().ok()?;
+@@ -1152,6 +1215,9 @@ fn find_normalised_in_directory(
+         if !budget.take() {
+             return AliasOutcome::FailClosed(FailKind::Budget, 0);
+         }
++        if is_hidden_name(&entry.file_name()) {
++            continue;
++        }
+         let Some(resolved) = confined_file(mount, &entry.path()) else {
+             continue;
+         };
+@@ -1395,6 +1461,9 @@ fn walk_find_normalised(
+             if !budget.take() {
+                 return AliasOutcome::FailClosed(FailKind::Budget, 0);
+             }
++            if is_hidden_name(&entry.file_name()) {
++                continue;
++            }
+             let resolved = match entry.path().canonicalize() {
+                 Ok(resolved) if resolved.starts_with(mount) && !is_link(&entry.path()) => resolved,
+                 _ => continue,
+@@ -1614,6 +1683,9 @@ fn walk_find_fuzzy(
+             if !budget.take() {
+                 return AliasOutcome::FailClosed(FailKind::Budget, 0);
+             }
++            if is_hidden_name(&entry.file_name()) {
++                continue;
++            }
+             let resolved = match entry.path().canonicalize() {
+                 Ok(resolved) if resolved.starts_with(mount) && !is_link(&entry.path()) => resolved,
+                 _ => continue,
+@@ -1665,12 +1737,12 @@ mod tests {
+         std::fs::create_dir_all(mount.join("Album_ Sanitised_")).expect("sanitized dir");
+         std::fs::create_dir_all(mount.join("Other Album")).expect("other dir");
+ 
+-        let leaf_file = mount.join("OK Computer/01 Track.flac");
+-        let nfc_file = mount.join("OK Computer/caf\u{e9}.flac");
+-        let disc_file = mount.join("Box Set/Disc 1/01 Intro.flac");
+-        let peer_nested_file = mount.join("alice/nested/Vault/buried.flac");
+-        let peer_direct_file = mount.join("alice/Direct Album/01.flac");
+-        let flat_file = mount.join("flat.flac");
++        let leaf_file = mount.join("OK Computer/01 Track.mp3");
++        let nfc_file = mount.join("OK Computer/caf\u{e9}.mp3");
++        let disc_file = mount.join("Box Set/Disc 1/01 Intro.mp3");
++        let peer_nested_file = mount.join("alice/nested/Vault/buried.mp3");
++        let peer_direct_file = mount.join("alice/Direct Album/01.mp3");
++        let flat_file = mount.join("flat.mp3");
+         let sanitized_file = mount.join("Album_ Sanitised_/cover.jpg");
+         let other_cover = mount.join("Other Album/cover.jpg");
+ 
+@@ -1688,7 +1760,7 @@ mod tests {
+         // Step 1: parent + disc subfolder when parts.len() >= 3.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Box Set\Disc 1\01 Intro.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Box Set\Disc 1\01 Intro.mp3", Some(6))
+                 .expect("locates"),
+             Some(disc_file)
+         );
+@@ -1696,19 +1768,19 @@ mod tests {
+         // Step 2: exact leaf folder + NFC alias inside that exact folder.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\OK Computer\01 Track.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\OK Computer\01 Track.mp3", Some(6))
+                 .expect("locates"),
+             Some(leaf_file.clone())
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\OK Computer\01 Track.flac", None)
++                .locate_for_removal("alice", r"@@music\OK Computer\01 Track.mp3", None)
+                 .expect("locates"),
+             Some(leaf_file)
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", "@@music\\OK Computer\\cafe\u{301}.flac", Some(6))
++                .locate_for_removal("alice", "@@music\\OK Computer\\cafe\u{301}.mp3", Some(6))
+                 .expect("locates"),
+             Some(nfc_file)
+         );
+@@ -1717,19 +1789,19 @@ mod tests {
+         // requiring matching leaf folder + known size.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Direct Album\01.flac", None)
++                .locate_for_removal("alice", r"@@music\Direct Album\01.mp3", None)
+                 .expect("locates"),
+             Some(peer_direct_file)
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Vault\buried.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Vault\buried.mp3", Some(6))
+                 .expect("locates"),
+             Some(peer_nested_file)
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Unknown\buried.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Unknown\buried.mp3", Some(6))
+                 .expect("locates"),
+             None,
+             "peer walk must not match nested folder whose name does not match leaf"
+@@ -1738,13 +1810,13 @@ mod tests {
+         // Step 4: flat layout ONLY when parts.len() == 1.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", "flat.flac", None)
++                .locate_for_removal("alice", "flat.mp3", None)
+                 .expect("locates"),
+             Some(flat_file)
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Other\flat.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Other\flat.mp3", Some(6))
+                 .expect("locates"),
+             None,
+             "nested remote filename must never match flat mount file even with known size"
+@@ -1782,16 +1854,16 @@ mod tests {
+         std::fs::create_dir_all(mount.join("bob/Sub2/Dup")).expect("bob sub2");
+         std::fs::create_dir_all(&outside).expect("outside");
+ 
+-        std::fs::write(mount.join("Album/01.flac"), b"actual").expect("track");
+-        std::fs::write(mount.join("Album/01. Track One.flac"), b"fuzzy!").expect("fuzzy");
++        std::fs::write(mount.join("Album/01.mp3"), b"actual").expect("track");
++        std::fs::write(mount.join("Album/01. Track One.mp3"), b"fuzzy!").expect("fuzzy");
+         std::fs::write(mount.join("Album_ Sanitised_/cover.jpg"), b"same-size").expect("cover a");
+         std::fs::write(mount.join("Album Sanitised/cover.jpg"), b"same-size").expect("cover b");
+-        std::fs::write(mount.join("bob/Sub1/Dup/dup.flac"), b"1234").expect("dup1");
+-        std::fs::write(mount.join("bob/Sub2/Dup/dup.flac"), b"1234").expect("dup2");
+-        std::fs::write(mount.join("bob/Sub1/Dup/deep.flac"), b"deep").expect("deep");
+-        std::fs::write(outside.join("secret.flac"), b"secret").expect("secret");
++        std::fs::write(mount.join("bob/Sub1/Dup/dup.mp3"), b"1234").expect("dup1");
++        std::fs::write(mount.join("bob/Sub2/Dup/dup.mp3"), b"1234").expect("dup2");
++        std::fs::write(mount.join("bob/Sub1/Dup/deep.mp3"), b"deep").expect("deep");
++        std::fs::write(outside.join("secret.mp3"), b"secret").expect("secret");
+ 
+-        std::os::unix::fs::symlink(outside.join("secret.flac"), mount.join("Album/linked.flac"))
++        std::os::unix::fs::symlink(outside.join("secret.mp3"), mount.join("Album/linked.mp3"))
+             .expect("file link");
+         std::os::unix::fs::symlink(&outside, mount.join("LinkedDir")).expect("dir link");
+         std::os::unix::fs::symlink(&outside, mount.join("linked_peer")).expect("peer link");
+@@ -1801,7 +1873,7 @@ mod tests {
+         // Size mismatch refused.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Album\01.flac", Some(999))
++                .locate_for_removal("alice", r"@@music\Album\01.mp3", Some(999))
+                 .expect("locates"),
+             None
+         );
+@@ -1817,7 +1889,7 @@ mod tests {
+         // Ambiguous duplicate inside peer-scoped folder refused.
+         assert_eq!(
+             locator
+-                .locate_for_removal("bob", r"@@music\Dup\dup.flac", Some(4))
++                .locate_for_removal("bob", r"@@music\Dup\dup.mp3", Some(4))
+                 .expect("locates"),
+             None
+         );
+@@ -1827,7 +1899,7 @@ mod tests {
+             locator
+                 .locate_for_removal(
+                     "alice",
+-                    r"@@music\Album\Artist - Album - 01 - Track One.flac",
++                    r"@@music\Album\Artist - Album - 01 - Track One.mp3",
+                     Some(6),
+                 )
+                 .expect("locates"),
+@@ -1837,19 +1909,19 @@ mod tests {
+         // Symlinks (file, folder, peer dir) refused.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Album\linked.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Album\linked.mp3", Some(6))
+                 .expect("locates"),
+             None
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\LinkedDir\secret.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\LinkedDir\secret.mp3", Some(6))
+                 .expect("locates"),
+             None
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("linked_peer", r"@@music\Missing\secret.flac", Some(6))
++                .locate_for_removal("linked_peer", r"@@music\Missing\secret.mp3", Some(6))
+                 .expect("locates"),
+             None
+         );
+@@ -1857,7 +1929,7 @@ mod tests {
+         // Traversal, empty name, NUL byte, and dot/slash usernames refused.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"..\..\outside\secret.flac", Some(6))
++                .locate_for_removal("alice", r"..\..\outside\secret.mp3", Some(6))
+                 .expect("locates"),
+             None
+         );
+@@ -1869,20 +1941,20 @@ mod tests {
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", "@@music\\Album\\01\0.flac", Some(6))
++                .locate_for_removal("alice", "@@music\\Album\\01\0.mp3", Some(6))
+                 .expect("locates"),
+             None
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal(".", r"@@music\Dup\deep.flac", Some(4))
++                .locate_for_removal(".", r"@@music\Dup\deep.mp3", Some(4))
+                 .expect("locates"),
+             None,
+             "dot username must never find deeply nested files via peer walk"
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("..", r"@@music\Missing\secret.flac", Some(6))
++                .locate_for_removal("..", r"@@music\Missing\secret.mp3", Some(6))
+                 .expect("locates"),
+             None
+         );
+@@ -1915,31 +1987,31 @@ mod tests {
+         std::fs::create_dir_all(mount.join("Disc 1")).expect("top disc");
+         std::fs::create_dir_all(mount.join("Locked")).expect("locked");
+ 
+-        // Already-removed Album/01.flac must never match Other Album/01.flac or flat 01.flac.
+-        std::fs::write(mount.join("Other Album/01.flac"), b"abcdef").expect("other track");
+-        std::fs::write(mount.join("01.flac"), b"abcdef").expect("flat track");
++        // Already-removed Album/01.mp3 must never match Other Album/01.mp3 or flat 01.mp3.
++        std::fs::write(mount.join("Other Album/01.mp3"), b"abcdef").expect("other track");
++        std::fs::write(mount.join("01.mp3"), b"abcdef").expect("flat track");
+         std::fs::write(mount.join("Album_ Sanitised_/cover.jpg"), b"cover-123").expect("sanitised");
+         std::fs::write(mount.join("bob/Album B/cover.jpg"), b"same-cover").expect("bob cover");
+-        let box_track = mount.join("Box Set/Disc 1/01.flac");
++        let box_track = mount.join("Box Set/Disc 1/01.mp3");
+         std::fs::write(&box_track, b"disc-1").expect("box track");
+-        std::fs::write(mount.join("Disc 1/01.flac"), b"disc-1").expect("top disc track");
+-        std::fs::write(mount.join("Locked/01.flac"), b"locked").expect("locked file");
++        std::fs::write(mount.join("Disc 1/01.mp3"), b"disc-1").expect("top disc track");
++        std::fs::write(mount.join("Locked/01.mp3"), b"locked").expect("locked file");
+ 
+         let locator = Locator::new(mount.clone(), None);
+ 
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Album\01.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Album\01.mp3", Some(6))
+                 .expect("locates"),
+             None,
+-            "missing file in existing Album must not match Other Album or flat 01.flac"
++            "missing file in existing Album must not match Other Album or flat 01.mp3"
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Missing\01.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Missing\01.mp3", Some(6))
+                 .expect("locates"),
+             None,
+-            "missing folder must not match unrelated Other Album or flat 01.flac"
++            "missing folder must not match unrelated Other Album or flat 01.mp3"
+         );
+         assert_eq!(
+             locator
+@@ -1964,7 +2036,7 @@ mod tests {
+         );
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Box Set\Disc 1\01.flac", Some(6))
++                .locate_for_removal("alice", r"@@music\Box Set\Disc 1\01.mp3", Some(6))
+                 .expect("locates"),
+             Some(box_track),
+             "Box Set/Disc 1 is preferred over unrelated top-level Disc 1"
+@@ -1976,7 +2048,7 @@ mod tests {
+         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+             .expect("chmod 000");
+         let err = locator
+-            .locate_for_removal("alice", r"@@music\Locked\01.flac", Some(6))
++            .locate_for_removal("alice", r"@@music\Locked\01.mp3", Some(6))
+             .expect_err("unreadable album folder must surface I/O error");
+         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+     }
+@@ -1992,10 +2064,10 @@ mod tests {
+             .join("downloads");
+         std::fs::create_dir_all(&mount).expect("mount");
+ 
+-        // Unrelated top-level Disc 1/01.flac plus Box Set/Disc 1 & Disc 2.
+-        let top_disc1 = mount.join("Disc 1/01.flac");
+-        let box_disc1 = mount.join("Box Set/Disc 1/01.flac");
+-        let box_disc2 = mount.join("Box Set/Disc 2/01.flac");
++        // Unrelated top-level Disc 1/01.mp3 plus Box Set/Disc 1 & Disc 2.
++        let top_disc1 = mount.join("Disc 1/01.mp3");
++        let box_disc1 = mount.join("Box Set/Disc 1/01.mp3");
++        let box_disc2 = mount.join("Box Set/Disc 2/01.mp3");
+         for (path, bytes) in [
+             (&top_disc1, b"top-11" as &[u8]),
+             (&box_disc1, b"box-11"),
+@@ -2006,16 +2078,16 @@ mod tests {
+         }
+ 
+         // Deep peer layout with same-size files across Disc 1 and Disc 2.
+-        let peer_disc1 = mount.join("peer/Nested/Anthology/Disc 1/01.flac");
+-        let peer_disc2 = mount.join("peer/Nested/Anthology/Disc 2/01.flac");
++        let peer_disc1 = mount.join("peer/Nested/Anthology/Disc 1/01.mp3");
++        let peer_disc2 = mount.join("peer/Nested/Anthology/Disc 2/01.mp3");
+         for path in [&peer_disc1, &peer_disc2] {
+             std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+             std::fs::write(path, b"same-size").expect("write");
+         }
+ 
+         // NFC alias across Disc 1 and Disc 2 under deep folder.
+-        let nfc_disc1 = mount.join("peer/Cafe/Disc 1/01 Cafe\u{0301}.flac");
+-        let nfc_disc2 = mount.join("peer/Cafe/Disc 2/01 Cafe\u{0301}.flac");
++        let nfc_disc1 = mount.join("peer/Cafe/Disc 1/01 Cafe\u{0301}.mp3");
++        let nfc_disc2 = mount.join("peer/Cafe/Disc 2/01 Cafe\u{0301}.mp3");
+         for path in [&nfc_disc1, &nfc_disc2] {
+             std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+             std::fs::write(path, b"nfc-audio").expect("write");
+@@ -2023,26 +2095,22 @@ mod tests {
+ 
+         let locator = Locator::new(mount.clone(), None);
+         assert_eq!(
+-            locator.locate_file("alice", r"@@music\Box Set\Disc 1\01.flac", Some(6)),
++            locator.locate_file("alice", r"@@music\Box Set\Disc 1\01.mp3", Some(6)),
+             Some(box_disc1),
+             "step 0 must prefer Box Set/Disc 1 over unrelated top-level Disc 1"
+         );
+         assert_eq!(
+-            locator.locate_file("alice", r"@@music\Box Set\Disc 2\01.flac", Some(6)),
++            locator.locate_file("alice", r"@@music\Box Set\Disc 2\01.mp3", Some(6)),
+             Some(box_disc2),
+             "step 0 must resolve Box Set/Disc 2 directly"
+         );
+         assert_eq!(
+-            locator.locate_file("peer", r"@@share\Anthology\Disc 2\01.flac", Some(9)),
++            locator.locate_file("peer", r"@@share\Anthology\Disc 2\01.mp3", Some(9)),
+             Some(peer_disc2),
+             "recursive peer walk must prefer Disc 2 parent suffix over Disc 1"
+         );
+         assert_eq!(
+-            locator.locate_file(
+-                "peer",
+-                "@@share\\Cafe\\Disc 2\\01 Caf\u{00e9}.flac",
+-                Some(9)
+-            ),
++            locator.locate_file("peer", "@@share\\Cafe\\Disc 2\\01 Caf\u{00e9}.mp3", Some(9)),
+             Some(nfc_disc2),
+             "NFC walk must disambiguate Disc 2 by parent suffix"
+         );
+@@ -2069,10 +2137,10 @@ mod tests {
+ 
+     // slskd files a repeated download as `{name}_{ticks}{ext}`; the plain name
+     // is gone (imported earlier), so only the numbered copies are left.
+-    const FIRST_COPY: &str = "Album/Artist - Album - 02 - Track_639000000000000001.flac";
+-    const SECOND_COPY: &str = "Album/Artist - Album - 02 - Track_639000000000000002.flac";
+-    const WANTED_TRACK: &str = r"@@music\Album\Artist - Album - 02 - Track.flac";
+-    const WANTED_CAFE: &str = "@@share\\Cafe\\01 Caf\u{00e9}.flac";
++    const FIRST_COPY: &str = "Album/Artist - Album - 02 - Track_639000000000000001.mp3";
++    const SECOND_COPY: &str = "Album/Artist - Album - 02 - Track_639000000000000002.mp3";
++    const WANTED_TRACK: &str = r"@@music\Album\Artist - Album - 02 - Track.mp3";
++    const WANTED_CAFE: &str = "@@share\\Cafe\\01 Caf\u{00e9}.mp3";
+ 
+     #[test]
+     fn locate_file_takes_the_first_of_byte_identical_copies() {
+@@ -2112,13 +2180,13 @@ mod tests {
+         let (_scratch, mount) = mount_with(
+             "locate-identical-nfc",
+             &[
+-                ("A/01 Cafe\u{0301}.flac", &audio),
+-                ("B/01 Cafe\u{0301}.flac", &audio),
++                ("A/01 Cafe\u{0301}.mp3", &audio),
++                ("B/01 Cafe\u{0301}.mp3", &audio),
+             ],
+         );
+         assert_eq!(
+             Locator::new(mount.clone(), None).locate_file("bob", WANTED_CAFE, Some(200_000)),
+-            Some(mount.join("A/01 Cafe\u{0301}.flac")),
++            Some(mount.join("A/01 Cafe\u{0301}.mp3")),
+         );
+     }
+ 
+@@ -2158,8 +2226,8 @@ mod tests {
+         let (_scratch, mount) = mount_with(
+             "locate-differ-nfc",
+             &[
+-                ("A/01 Cafe\u{0301}.flac", &audio),
+-                ("B/01 Cafe\u{0301}.flac", &other_tail),
++                ("A/01 Cafe\u{0301}.mp3", &audio),
++                ("B/01 Cafe\u{0301}.mp3", &other_tail),
+             ],
+         );
+         assert_eq!(
+@@ -2170,7 +2238,7 @@ mod tests {
+ 
+         // Nine identical copies are one more than are compared.
+         let names: Vec<String> = (1..=9)
+-            .map(|n| format!("Album/Artist - Album - 02 - Track_63900000000000000{n}.flac"))
++            .map(|n| format!("Album/Artist - Album - 02 - Track_63900000000000000{n}.mp3"))
+             .collect();
+         let files: Vec<(&str, &[u8])> = names
+             .iter()
+@@ -2222,8 +2290,8 @@ mod tests {
+             &[
+                 (FIRST_COPY, &audio),
+                 (SECOND_COPY, &audio),
+-                ("Album_ Sanitised_/01.flac", &audio),
+-                ("Album Sanitised/01.flac", &audio),
++                ("Album_ Sanitised_/01.mp3", &audio),
++                ("Album Sanitised/01.mp3", &audio),
+             ],
+         );
+         let locator = Locator::new(mount, None);
+@@ -2237,7 +2305,7 @@ mod tests {
+         // Two sanitised folders match the same remote folder.
+         assert_eq!(
+             locator
+-                .locate_for_removal("alice", r"@@music\Album: Sanitised?\01.flac", Some(200_000))
++                .locate_for_removal("alice", r"@@music\Album: Sanitised?\01.mp3", Some(200_000))
+                 .expect("locates"),
+             None
+         );
+@@ -2255,12 +2323,12 @@ mod tests {
+         std::fs::create_dir_all(&outside).expect("outside");
+ 
+         let audio = vec![7_u8; 4096];
+-        let real = mount.join("01_a.flac");
+-        let secret = outside.join("secret.flac");
++        let real = mount.join("01_a.mp3");
++        let secret = outside.join("secret.mp3");
+         std::fs::write(&real, &audio).expect("real");
+         std::fs::write(&secret, &audio).expect("secret");
+ 
+-        let link = mount.join("01_b.flac");
++        let link = mount.join("01_b.mp3");
+         std::os::unix::fs::symlink(&secret, &link).expect("symlink");
+ 
+         let matches = HashSet::from([real.clone(), link]);
+@@ -2272,9 +2340,9 @@ mod tests {
+ 
+         // A FIFO alongside an empty regular file must fail closed immediately
+         // without blocking on open.
+-        let empty = mount.join("02_a.flac");
++        let empty = mount.join("02_a.mp3");
+         std::fs::write(&empty, b"").expect("empty");
+-        let fifo = mount.join("02_b.flac");
++        let fifo = mount.join("02_b.mp3");
+         let status = std::process::Command::new("mkfifo")
+             .arg(&fifo)
+             .status()
+@@ -2299,8 +2367,8 @@ mod tests {
+         std::fs::create_dir_all(&mount).expect("mount");
+ 
+         let audio = vec![9_u8; 200_000];
+-        let first = mount.join("01_a.flac");
+-        let second = mount.join("01_b.flac");
++        let first = mount.join("01_a.mp3");
++        let second = mount.join("01_b.mp3");
+         std::fs::write(&first, &audio).expect("first");
+         std::fs::hard_link(&first, &second).expect("hardlink");
+ 
+@@ -2312,7 +2380,7 @@ mod tests {
+         );
+ 
+         // A third distinct file with matching bytes still resolves to first.
+-        let copy = mount.join("01_c.flac");
++        let copy = mount.join("01_c.mp3");
+         std::fs::write(&copy, &audio).expect("copy");
+         let matches = HashSet::from([copy, second.clone(), first.clone()]);
+         assert_eq!(
+@@ -2324,7 +2392,7 @@ mod tests {
+         // A third distinct file with different bytes stays ambiguous.
+         let mut altered = audio;
+         altered[199_999] = 10;
+-        let diff = mount.join("01_d.flac");
++        let diff = mount.join("01_d.mp3");
+         std::fs::write(&diff, &altered).expect("diff");
+         let matches = HashSet::from([diff, second, first]);
+         assert_eq!(
+@@ -2333,4 +2401,106 @@ mod tests {
+             "hardlinks alongside a differing file stay ambiguous"
+         );
+     }
++    #[test]
++    fn converts_only_flac_basenames_and_handles_non_ascii_case_folding() {
++        assert_eq!(
++            converted_opus_basename("01 Track.flac"),
++            Some("01 Track.opus".to_owned())
++        );
++        assert_eq!(
++            converted_opus_basename("01 CAF\u{c9}.FLAC"),
++            Some("01 CAF\u{c9}.opus".to_owned())
++        );
++        assert_eq!(converted_opus_basename("01 Track.mp3"), None);
++        assert_eq!(converted_opus_basename("caf\u{e9}"), None);
++        assert!(is_opus_conversion(r"@@music\Album\01 Track.FLAC"));
++        assert!(is_opus_conversion(r"Album/01 Track.flac"));
++        assert!(!is_opus_conversion("Album/01 Track.flac.opus"));
++        assert!(!is_opus_conversion("Album/01 Track.opus"));
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn locate_converts_flac_names_to_opus_and_ignores_advertised_size() {
++        let scratch = droppedneedle_kernel::test_support::ScratchDir::new("locate-opus-conversion")
++            .expect("scratch");
++        let mount = scratch
++            .path()
++            .canonicalize()
++            .expect("scratch path")
++            .join("downloads");
++        std::fs::create_dir_all(mount.join("Album")).expect("album dir");
++        std::fs::create_dir_all(mount.join("alice/Peer Album")).expect("peer dir");
++        std::fs::create_dir_all(mount.join("alice/Album")).expect("peer album dir");
++
++        let leaf_opus = mount.join("Album/01 Track.opus");
++        let peer_opus = mount.join("alice/Peer Album/02 Track.opus");
++        let flat_opus = mount.join("flat.opus");
++        std::fs::write(&leaf_opus, b"short-opus").expect("leaf opus");
++        std::fs::write(&peer_opus, b"peer-opus").expect("peer opus");
++        std::fs::write(&flat_opus, b"flat-opus").expect("flat opus");
++
++        // A FLAC left beside the converted opus must never be chosen, and a
++        // hidden conversion temporary must not match either.
++        std::fs::write(mount.join("Album/01 Track.flac"), b"flac").expect("flac");
++        std::fs::write(mount.join("Album/.03 Track.opus.tmp.1.opus"), b"tmp").expect("hidden temp");
++        std::fs::write(mount.join("alice/Album/.03 Track.opus.tmp.1.opus"), b"tmp")
++            .expect("hidden peer temp");
++
++        let locator = Locator::new(mount.clone(), None);
++
++        assert_eq!(
++            locator.locate_file("alice", r"@@music\Album\01 Track.flac", Some(9999)),
++            Some(leaf_opus.clone())
++        );
++        assert_eq!(
++            locator.locate_file_exact("alice", r"@@music\Album\01 Track.flac", 9999),
++            Some(leaf_opus.clone())
++        );
++        assert_eq!(
++            locator
++                .locate_for_removal("alice", r"@@music\Album\01 Track.flac", Some(9999))
++                .expect("locates removal"),
++            Some(leaf_opus)
++        );
++        assert_eq!(
++            locator.locate_file("alice", r"@@music\Peer Album\02 Track.flac", Some(9999)),
++            Some(peer_opus.clone())
++        );
++        assert_eq!(
++            locator
++                .locate_for_removal("alice", r"@@music\Peer Album\02 Track.flac", Some(9999))
++                .expect("locates removal"),
++            Some(peer_opus)
++        );
++        assert_eq!(
++            locator.locate_file("alice", "flat.flac", Some(9999)),
++            Some(flat_opus.clone())
++        );
++        assert_eq!(
++            locator
++                .locate_for_removal("alice", "flat.flac", Some(9999))
++                .expect("locates removal"),
++            Some(flat_opus)
++        );
++
++        // A hidden temporary is never a fuzzy fallback for a converted name.
++        assert_eq!(
++            locator.locate_file("alice", r"@@music\Album\03 Track.flac", Some(9999)),
++            None
++        );
++        // Once the converted opus is gone, the leftover FLAC does not resolve
++        // under the `.flac` name.
++        std::fs::remove_file(mount.join("Album/01 Track.opus")).expect("remove opus");
++        assert_eq!(
++            locator.locate_file("alice", r"@@music\Album\01 Track.flac", Some(9999)),
++            None
++        );
++        assert_eq!(
++            locator
++                .locate_for_removal("alice", r"@@music\Album\01 Track.flac", Some(9999))
++                .expect("locates removal"),
++            None
++        );
++    }
+ }
+diff --git i/server/acquire/src/sources.rs w/server/acquire/src/sources.rs
+index 0f25fe8..e07ca83 100644
+--- i/server/acquire/src/sources.rs
++++ w/server/acquire/src/sources.rs
+@@ -369,10 +369,17 @@ impl SlskdSource {
+                 .map_err(client_error)?;
+             read.push(located.clone().unwrap_or_default());
+             if let Some(path) = located {
+-                // Each located copy keeps the size advertised for it.
++                // Each located copy keeps the size advertised for it, except
++                // a FLAC converted in place to Opus: its local byte length is
++                // not the size the peer advertised for the FLAC.
++                let reported_size = if super::slskd::locate::is_opus_conversion(filename) {
++                    None
++                } else {
++                    size.and_then(|size| u64::try_from(size).ok())
++                };
+                 paths.push(crate::landing::Reported {
+                     path,
+-                    size: size.and_then(|size| u64::try_from(size).ok()),
++                    size: reported_size,
+                 });
+             }
+         }
+@@ -1075,7 +1082,11 @@ impl SlskdSource {
+                 else {
+                     continue;
+                 };
+-                let expected_size = size.and_then(|bytes| u64::try_from(bytes).ok());
++                let expected_size = if super::slskd::locate::is_opus_conversion(filename) {
++                    None
++                } else {
++                    size.and_then(|bytes| u64::try_from(bytes).ok())
++                };
+                 if crate::landing::confine::remove_beneath_if_size(
+                     &folders,
+                     &resolved,
+diff --git i/server/catalog/src/local/services.rs w/server/catalog/src/local/services.rs
+index 242e40f..9c9a281 100644
+--- i/server/catalog/src/local/services.rs
++++ w/server/catalog/src/local/services.rs
+@@ -1771,6 +1771,14 @@ pub fn tier_for(format: &str, bit_rate_kbps: Option<i64>, bit_depth: Option<i64>
+     {
+         return "lossless";
+     }
++    if format == "opus" {
++        return match bit_rate_kbps.unwrap_or(0) {
++            rate if rate >= 112 => "mp3_320",
++            rate if rate >= 80 => "mp3_256",
++            rate if rate >= 48 => "mp3_192",
++            _ => "low",
++        };
++    }
+     match bit_rate_kbps.unwrap_or(0) {
+         rate if rate >= 320 => "mp3_320",
+         rate if rate >= 256 => "mp3_256",
+@@ -1921,7 +1929,8 @@ mod tests {
+         assert_eq!(tier_for("m4a", Some(256), Some(16)), "lossless");
+         assert_eq!(tier_for("m4a", Some(256), None), "mp3_256");
+         assert_eq!(tier_for("mp3", Some(320), None), "mp3_320");
+-        assert_eq!(tier_for("opus", Some(192), None), "mp3_192");
++        assert_eq!(tier_for("opus", Some(128), None), "mp3_320");
++        assert_eq!(tier_for("opus", Some(64), None), "mp3_192");
+         assert_eq!(tier_for("mp3", None, None), "low");
+         let on = UpgradePolicy {
+             quality_cutoff: Some("lossless".to_owned()),

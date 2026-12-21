@@ -7,7 +7,7 @@ x-podman:
 # DroppedNeedle fala com o slskd em http://127.0.0.1:5030 (rede host).
 services:
   droppedneedle:
-    image: docker.io/droppedneedle/droppedneedle:latest
+    image: localhost/droppedneedle:3.5.0-opus
     container_name: droppedneedle
     restart: unless-stopped
     # Host network: acessa o slskd em 127.0.0.1:5030 e expõe a UI em :8688
