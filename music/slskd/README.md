@@ -107,7 +107,9 @@ chmod +x config/scripts/flac2opus.sh
 #     o pasta do Podman trava, por isso o compose usa network_mode: host)
 podman build --isolation chroot --network host \
   -t localhost/slskd-ffmpeg:latest -f Containerfile .
+podman unshare chown -R 1000:1000 ./config ./data
 podman-compose up -d
+podman logs --tail 25 slskd
 
 # 5. Verificar
 podman ps
