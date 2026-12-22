@@ -148,7 +148,7 @@ ou via `cron`.
 
 Ao atualizar o banco/cache existente, faça backup de `cache/` e `config/`
 antes de recriar o container. O patch foi validado com `cargo test
---release -p droppedneedle-acquire --lib` (138 testes) e
+--release -p droppedneedle-acquire --lib` (140 testes) e
 `cargo test --release -p droppedneedle-catalog --lib
 tiers_follow_the_acquisition_bands`; um Opus 128k VBR real mediu
 `bitrate_kbps=125` no `HeaderInfo`, acima do limiar de 112 kbps.
@@ -188,6 +188,12 @@ O patch `patches/opus-import.patch` adapta o DroppedNeedle para esse fluxo:
   `SizesMatch` não compara bytes do FLAC remoto com os do Opus local) e a
   limpeza `discard_records` remove o `.opus` convertido sem exigir o tamanho
   remoto.
+- `sources.rs`/`slskd/locate.rs`: enquanto o hook ainda converte (temporários
+  ocultos `.flac2opus.*.tmp`/`.opus.tmp.*.opus` nas pastas da task) e faltam
+  arquivos, `locate_files` reporta **nada** — a landing defere (paciente, até
+  `MAX_LANDING_WAITS=20` passes) em vez de importar o prefixo já convertido.
+  Sem isso, um álbum FLAC grande importava parcial (`tracks_missing`) num
+  host lento. Validado no E2E real: 15/15 faixas importadas.
 - `landing/specs.rs`: as pastas do nome remoto `.flac` continuam servindo de
   evidência para o arquivo local `.opus`.
 - `landing/quality.rs` e `catalog/src/local/services.rs`: Opus VBR é mapeado

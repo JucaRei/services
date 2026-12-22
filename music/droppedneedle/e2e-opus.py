@@ -21,9 +21,9 @@ CREDS_PATH = (
     "/home/juca/workspace/lab/services/music/droppedneedle/admin-credentials.txt"
 )
 ALBUMS = [
-    ("Beast In Black", "From Hell With Love"),
-    ("Sabaton", "Heroes"),
     ("Amaranthe", "Maximalism"),
+    ("Sabaton", "Heroes"),
+    ("Beast In Black", "From Hell With Love"),
     ("Beast In Black", "Berserker"),
     ("Within Temptation", "The Unforgiving"),
 ]
@@ -133,7 +133,11 @@ def main():
             f"picked={cand['candidate_index'] if cand else None} "
             f"format={cand.get('format') if cand else None} "
             f"files={cand.get('file_count') if cand else None} "
-            f"size={cand.get('size_bytes') if cand else None}"
+            f"size={cand.get('size_bytes') if cand else None} "
+            f"user={cand.get('username') if cand else None} "
+            f"free_slot={cand.get('has_free_slot') if cand else None} "
+            f"queue={cand.get('queue_length') if cand else None} "
+            f"speed={cand.get('upload_speed') if cand else None}"
         )
         if not cand:
             continue

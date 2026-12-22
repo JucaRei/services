@@ -69,7 +69,7 @@ Soulseek ──► slskd (LXC 10.10.10.230, :5030/:5031/:50300)
   localização por nome/tamanho, `SizesMatch`, evidência por pastas remotas e
   receita/tier de qualidade (só FLAC/MP3).
 
-### 3.2 Patch Opus no DroppedNeedle (`droppedneedle/patches/opus-import.patch`, 989 linhas)
+### 3.2 Patch Opus no DroppedNeedle (`droppedneedle/patches/opus-import.patch`, 1132 linhas, 6 arquivos)
 
 Aplicado sobre o upstream `v3.5.0` (commit `0ad5da8` na época; a tag `v3.5.0`
 atual é `e54e8b8` — o patch aplica limpo nas duas, conferido com
@@ -78,7 +78,7 @@ atual é `e54e8b8` — o patch aplica limpo nas duas, conferido com
 | Arquivo | Mudança |
 | --- | --- |
 | `server/acquire/src/slskd/locate.rs` | Nome remoto `.flac` resolve para o `.opus` local; temporários ocultos do hook ignorados em todas as fases (direta, peer, normalizada, fuzzy, remoção, parcial); tamanho anunciado do FLAC remoto dispensado p/ convertidos (inclusive `locate_file_exact`); teste novo `locate_converts_flac_names_to_opus_and_ignores_advertised_size` + teste do helper (case-insensitive, não-ASCII sem panic por fronteira de caractere). Testes antigos renomeados `.flac`→`.mp3` p/ não virarem teste de conversão acidental. |
-| `server/acquire/src/sources.rs` | `locate_files` reporta `size: None` p/ convertidos (logo `SizesMatch` não compara FLAC remoto × Opus local); `discard_records` remove o `.opus` com `expected_size=None`. O caminho `get_file_path_exact` de verificação de progresso já aceita o convertido via locator. |
+| `server/acquire/src/sources.rs` | `locate_files` reporta `size: None` p/ convertidos (logo `SizesMatch` não compara FLAC remoto × Opus local); `discard_records` remove o `.opus` com `expected_size=None`. O caminho `get_file_path_exact` de verificação de progresso já aceita o convertido via locator. **Enquanto o hook ainda converte** (temporários ocultos, `opus_conversion_in_progress` em `locate.rs`) e faltam arquivos, `locate_files` reporta **nada** — a landing defere (paciente) em vez de importar o prefixo já convertido (corrida hook×landing, §7). |
 | `server/acquire/src/landing/specs.rs` | `remote_folders()`: arquivo local `.opus` casa com nome remoto `.flac` (atenção: `fold()` remove o ponto — comparar `opus`/`flac` sem ponto). Teste embutido em `landing_evidence_words`. |
 | `server/acquire/src/landing/quality.rs` | **Sem** criar `RecipeFormat::Opus`: Opus é julgado pelas entradas MP3 equivalentes. `>=112 kbps → mp3_320`, `>=80 → mp3_256`, `>=48 → mp3_192`, senão `low` (`opus_tier`/`opus_equivalent_mp3_kbps`); `names_format`/`recipe_fit` tratam `opus` como MP3. `QualityAllowed`/`UpgradeFloor` usam o mesmo `tier_for`. |
 | `server/catalog/src/local/services.rs` | Mesmo mapeamento codec-aware no `tier_for` do catálogo (upgrade/held-tier). |
@@ -181,7 +181,7 @@ preservados" sem reconferir.
 | `music/slskd/config/scripts/flac2opus.sh` | Hook FLAC→Opus (o coração do fluxo). |
 | `music/slskd/config/slskd.yml.example` | Modelo versionado; o real vive **só na LXC** (segredos). |
 | `music/slskd/Containerfile` | Imagem do `slskd` (musl oficial + ffmpeg/jq). |
-| `music/droppedneedle/patches/opus-import.patch` | Patch DN (989 linhas, 5 arquivos — ver §3.2). |
+| `music/droppedneedle/patches/opus-import.patch` | Patch DN (1132 linhas, 6 arquivos — ver §3.2). |
 | `music/droppedneedle/Dockerfile.slim` | Build enxuto (preferido hoje). O `Dockerfile` upstream completo também funciona, é só mais lento. |
 | `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
 | `music/droppedneedle/docker-compose.yaml` | DN rootless, host net, `keep-id`, imagem `localhost/droppedneedle:3.5.0-opus`. |
@@ -323,17 +323,25 @@ por timeout de TLS.
     → DN blocklistou a fonte e fez failover p/ outro peer (20 arquivos,
     cancelado por mim; resíduos em `downloads/` removidos à mão).
     As 3 faixas importadas foram **mantidas** na library.
-- [ ] **Corrigir a corrida hook×landing p/ import completo (13/13):** a
-      landing não pode desistir enquanto houver conversão em curso.
-      Hipóteses: (a) passes pacientes esgotam rápido demais quando a landing
-      é „retomada" (`resuming an interrupted landing` em ~1s, `waited=1,2`);
-      (b) conversão sequencial de 13 FLACs no CIFS/Celeron demora mais que a
-      janela. Correção sugerida: landing/locator tratar temporários ocultos
-      (`.flac2opus.*.tmp`/`.opus.tmp.*`) na pasta do download como
-      „convertendo" → deferir sem gastar o budget paciente; e/ou aumentar
-      `MAX_LANDING_WAITS`. Depois: `cargo test`, rebuild no host (§5),
-      redeploy e repetir o E2E (`e2e-opus.py`) mirando 13/13 importados,
-      sem `tracks_missing`. Prompt pronto no Obsidian (§10 deste doc).
+- [x] **Corrida hook×landing CORRIGIDA e E2E completo 15/15** (2026-12-22):
+      `sources.rs`+`slskd/locate.rs`: `opus_conversion_in_progress()` detecta
+      os temporários ocultos do hook (`.flac2opus.*.tmp`/`.opus.tmp.*.opus`)
+      nas pastas da task e, enquanto faltam arquivos, `locate_files` reporta
+      vazio (landing defere paciente em vez de importar o prefixo);
+      `MAX_LANDING_WAITS` 10->20 (~10 min). Testes: **140 passed** no
+      `droppedneedle-acquire` (incl.
+      `conversion_temps_only_count_in_the_files_own_folders`).
+      Patch regenerado (1132 linhas, 6 arquivos), imagem rebuildada no host
+      e redeployada na LXC. E2E (`Amaranthe - Maximalism`, peer `larue`):
+      logs mostram `located=9/15` e `13/15` com
+      `slskd FLAC to Opus conversion still in progress; landing waits`,
+      defers de 30s em 30s e, ao concluir a conversão,
+      **`outcome="imported" imported=15`** — os 15 `.opus` estão em
+      `library/Amaranthe/Maximalism (2016)/` com tags completas gravadas
+      pelo DN (MusicBrainz IDs, ISRC, barcode — conferir com
+      `ffprobe -show_entries stream_tags`, sensível a caixa) e `downloads/`
+      limpo pela cleanup. As 3 faixas parciais de Beast In Black (run
+      anterior) seguem na library; completar aquele álbum é opcional.
 - [ ] O `.m4a` „faltante" do inventário (42→41 em `share-temp`, §3.4) —
       não investigado; nenhuma remoção foi feita por este fluxo.
 - [ ] Navidrome: compose existe em `music/navidrome/`; não faz parte deste
@@ -475,27 +483,25 @@ no repo e atualize a versão nos READMEs. Não faça deploy sem minha
 aprovação.
 ```
 
-### 10.6 Prompt "corrigir a corrida hook×landing" (pendência atual do §7)
+### 10.6 Prompt de continuação atual (pós-correção da corrida)
 
 ```text
-Corrija a corrida hook×landing do fluxo Opus (services/music/NOTES.md §7).
-Sintoma observado no E2E de 2026-12-22: download FLAC 13/13 completo, hook
-convertendo sequencialmente; a landing deferiu 2x com files_missing
-("resuming an interrupted landing", waited=1,2 em ~1s) mas na passada
-seguinte importou só os 3 .opus prontos -> partial/tracks_missing ->
-blocklist da fonte + failover. A correção deve fazer a landing esperar
-enquanto houver conversão em curso: trate temporários ocultos do hook
-(.{name}.flac2opus.$$.tmp e .{stem}.opus.tmp.$$.opus) nas pastas do
-download como "ainda convertendo" (defer sem esgotar o budget paciente
-MAX_LANDING_WAITS) e/ou aumente esse budget em tempo (wall-clock), sem
-quebrar os testes existentes de slskd/locate e landing. Depois rode
-cargo fmt + cargo test --release -p droppedneedle-acquire --lib (como
-não-root), regenere patches/opus-import.patch, rebuild a imagem no host
-(Dockerfile.slim, NODE_OPTIONS=4096), podman save/load na LXC 10.10.10.230,
-redeploy e repita music/droppedneedle/e2e-opus.py mirando 13/13 importados
-sem tracks_missing. Ao terminar, atualize NOTES.md §7 e a nota do Obsidian
-Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md com evidência e um novo
-prompt de continuação.
+Continue o fluxo Opus do services/music/NOTES.md (§7 já está fechado:
+corrida hook×landing corrigida, E2E 15/15 importados em 2026-12-22).
+Verifique o estado atual na LXC 10.10.10.230 (podman ps, curl :8688/health
+e :5030/health, library com Amaranthe/Maximalism (2016) 15 .opus e
+Beast in Black parcial com 3 faixas). Pendências pequenas, nesta ordem:
+(1) opcional — completar o álbum Beast In Black - From Hell With Love
+(a library tem só 3 faixas): rode music/droppedneedle/e2e-opus.py ou o
+fluxo de busca/pick e confirme 13/13 sem duplicar as 3 já importadas;
+(2) investigar por que share-temp tinha 42 .m4a no inventário inicial e
+hoje tem 41 (nenhuma remoção foi feita pelo fluxo — não apague nada sem
+confirmar comigo); (3) validar o Navidrome em music/navidrome/ no
+Transpeed lendo /mnt/transpeed1/Music/library. Ao terminar cada item,
+atualize o §7 deste NOTES.md e a nota do Obsidian
+Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md (nos dois caminhos:
+/media/juca/Data/Notas/Obsidian/ e ~/gdrive/workspace/Obsidian/) e deixe
+um novo prompt de continuação. Segredos só na LXC; nada de senhas em prompt.
 
 ```
 

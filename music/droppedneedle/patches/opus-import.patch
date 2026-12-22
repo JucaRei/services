@@ -1,3 +1,24 @@
+diff --git i/server/acquire/src/downloads/worker/landings.rs w/server/acquire/src/downloads/worker/landings.rs
+index fa611e7..1d2e6e9 100644
+--- i/server/acquire/src/downloads/worker/landings.rs
++++ w/server/acquire/src/downloads/worker/landings.rs
+@@ -49,9 +49,13 @@ fn not_landed(error: &SourceError) -> TaskOutcome<'_> {
+ }
+ 
+ /// Passes a landing may wait on files that are not ready before the task
+-/// fails (about five minutes at the 30-second cadence of the worker pass,
+-/// which resumes waiting landings).
+-const MAX_LANDING_WAITS: u32 = 10;
++/// fails (about ten minutes at the 30-second cadence of the worker pass,
++/// which resumes waiting landings). Raised from ten passes so a landing
++/// can outlast the download hook converting a full FLAC album to Opus in
++/// place on a slow host (one file at a time); converting files are also
++/// reported as not landed yet by the slskd source, so the landing waits
++/// instead of importing the part already converted.
++const MAX_LANDING_WAITS: u32 = 20;
+ 
+ /// The landings started so far, and whether new ones may still start.
+ #[derive(Default)]
 diff --git i/server/acquire/src/landing/quality.rs w/server/acquire/src/landing/quality.rs
 index a7e1f05..57edb1b 100644
 --- i/server/acquire/src/landing/quality.rs
@@ -144,10 +165,10 @@ index 034c636..5467e81 100644
              remote_folders(&names, "02 - Roads.flac").is_empty(),
              "remote folders"
 diff --git i/server/acquire/src/slskd/locate.rs w/server/acquire/src/slskd/locate.rs
-index ce14d26..54725ac 100644
+index ce14d26..efc0e2f 100644
 --- i/server/acquire/src/slskd/locate.rs
 +++ w/server/acquire/src/slskd/locate.rs
-@@ -31,6 +31,33 @@ const MAX_COMPARE_BYTES: u64 = 512 * 1024 * 1024;
+@@ -31,6 +31,82 @@ const MAX_COMPARE_BYTES: u64 = 512 * 1024 * 1024;
  /// Read size for that comparison.
  const COMPARE_CHUNK: usize = 64 * 1024;
  
@@ -178,10 +199,59 @@ index ce14d26..54725ac 100644
 +    name.to_string_lossy().starts_with('.')
 +}
 +
++/// Whether an entry name looks like one of the download hook's conversion
++/// temporaries: the hidden FLAC being converted
++/// (`{name}.flac2opus.{pid}.tmp`) or the hidden Opus it writes
++/// (`{stem}.opus.tmp.{pid}.opus`).
++fn is_conversion_temp(name: &std::ffi::OsStr) -> bool {
++    let name = name.to_string_lossy();
++    name.starts_with('.') && (name.contains(".flac2opus.") || name.contains(".opus.tmp."))
++}
++
++/// Whether the download hook is still converting FLACs for these remote
++/// filenames: any conversion temporary sits in the folder beside its file
++/// — an already-converted file's folder, the mount root, or a leaf folder
++/// named by the remote path. Bounded to those folders (one `read_dir`
++/// each, errors ignored). Only a `.flac` handle can be converting.
++pub(crate) fn opus_conversion_in_progress(
++    mount: &Path,
++    remote_filenames: &[String],
++    located: &[PathBuf],
++) -> bool {
++    if !remote_filenames.iter().any(|name| is_opus_conversion(name)) {
++        return false;
++    }
++    let mut dirs: HashSet<PathBuf> = HashSet::new();
++    dirs.insert(mount.to_path_buf());
++    for path in located {
++        if let Some(parent) = path.parent() {
++            dirs.insert(parent.to_path_buf());
++        }
++    }
++    for filename in remote_filenames {
++        let parts: Vec<&str> = filename
++            .split(['/', '\\'])
++            .filter(|part| !part.is_empty() && *part != ".")
++            .collect();
++        if parts.len() >= 2 {
++            dirs.insert(mount.join(parts[parts.len() - 2]));
++        }
++    }
++    dirs.iter().any(|dir| {
++        std::fs::read_dir(dir)
++            .map(|entries| {
++                entries
++                    .flatten()
++                    .any(|entry| is_conversion_temp(&entry.file_name()))
++            })
++            .unwrap_or(false)
++    })
++}
++
  /// Locator bound to the configured mounts. Sync filesystem I/O only; the
  /// repository offloads every call off the async runtime.
  #[derive(Debug, Clone)]
-@@ -89,11 +116,12 @@ impl Locator {
+@@ -89,11 +165,12 @@ impl Locator {
          if expected_size <= 0 {
              return None;
          }
@@ -195,7 +265,7 @@ index ce14d26..54725ac 100644
          {
              return None;
          }
-@@ -116,9 +144,19 @@ impl Locator {
+@@ -116,9 +193,19 @@ impl Locator {
          }
          // The admin's root may be a link; the downloads subfolder may not.
          let mount = self.downloads.resolve().ok()?;
@@ -217,7 +287,7 @@ index ce14d26..54725ac 100644
  
          let within_mount = |candidate: &Path| -> Option<PathBuf> {
              // Never through a link, even one that stays inside the mount.
-@@ -187,7 +225,7 @@ impl Locator {
+@@ -187,7 +274,7 @@ impl Locator {
          };
          if let Some(root) = &user_root
              && let Some(hit) = walk_find_preferring_parents(root, &mount, &parts, &|entry| {
@@ -226,7 +296,7 @@ index ce14d26..54725ac 100644
                      return false;
                  }
                  if require_exact_size {
-@@ -436,11 +474,19 @@ impl Locator {
+@@ -436,11 +523,19 @@ impl Locator {
                  ));
              }
          };
@@ -250,7 +320,7 @@ index ce14d26..54725ac 100644
          let mounts = [self.downloads.clone()];
          let mut budget = EntryBudget::new(MAX_WALK_ENTRIES);
  
-@@ -540,8 +586,12 @@ impl Locator {
+@@ -540,8 +635,12 @@ impl Locator {
                      RemovalLookup::NotFound => {}
                  }
              }
@@ -265,7 +335,7 @@ index ce14d26..54725ac 100644
                  match walk_removal_peer(
                      &user_root,
                      required_leaf,
-@@ -570,11 +620,15 @@ impl Locator {
+@@ -570,11 +669,15 @@ impl Locator {
          // when `parts.len() >= 2`, `{mount}/{leaf}` does not exist as a real
          // directory, `expected_size.is_some()`, `child` matches a sanitized or
          // NFC form of `leaf`, and the hit is unique across the mount.
@@ -283,7 +353,7 @@ index ce14d26..54725ac 100644
              }
              children.sort();
              let mut matches: HashSet<PathBuf> = HashSet::new();
-@@ -720,6 +774,9 @@ impl Locator {
+@@ -720,6 +823,9 @@ impl Locator {
                      );
                      return None;
                  }
@@ -293,7 +363,7 @@ index ce14d26..54725ac 100644
                  let Some(resolved) = within_incomplete(&entry.path()) else {
                      continue;
                  };
-@@ -885,7 +942,9 @@ fn find_removal_in_real_directory(
+@@ -885,7 +991,9 @@ fn find_removal_in_real_directory(
          if !budget.take() {
              return Ok(RemovalLookup::FailClosed);
          }
@@ -304,7 +374,7 @@ index ce14d26..54725ac 100644
              continue;
          }
          if let Some(hit) = check_removal_candidate(&entry.path(), expected_size, mounts)? {
-@@ -937,6 +996,9 @@ fn walk_removal_peer(
+@@ -937,6 +1045,9 @@ fn walk_removal_peer(
              if !budget.take() {
                  return Ok(RemovalLookup::FailClosed);
              }
@@ -314,7 +384,7 @@ index ce14d26..54725ac 100644
              let path = entry.path();
              let meta = match std::fs::symlink_metadata(&path) {
                  Ok(meta) => meta,
-@@ -976,6 +1038,7 @@ fn walk_removal_peer(
+@@ -976,6 +1087,7 @@ fn walk_removal_peer(
  fn sorted_children(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
      let mut children: Vec<PathBuf> = std::fs::read_dir(dir)?
          .flatten()
@@ -322,7 +392,7 @@ index ce14d26..54725ac 100644
          .map(|entry| entry.path())
          .collect();
      children.sort();
-@@ -1082,7 +1145,7 @@ fn walk_find_preferring_parents(
+@@ -1082,7 +1194,7 @@ fn walk_find_preferring_parents(
              if seen > MAX_WALK_ENTRIES {
                  return best.map(|(_, path)| path);
              }
@@ -331,7 +401,7 @@ index ce14d26..54725ac 100644
                  continue;
              }
              let resolved = entry.path().canonicalize().ok()?;
-@@ -1152,6 +1215,9 @@ fn find_normalised_in_directory(
+@@ -1152,6 +1264,9 @@ fn find_normalised_in_directory(
          if !budget.take() {
              return AliasOutcome::FailClosed(FailKind::Budget, 0);
          }
@@ -341,7 +411,7 @@ index ce14d26..54725ac 100644
          let Some(resolved) = confined_file(mount, &entry.path()) else {
              continue;
          };
-@@ -1395,6 +1461,9 @@ fn walk_find_normalised(
+@@ -1395,6 +1510,9 @@ fn walk_find_normalised(
              if !budget.take() {
                  return AliasOutcome::FailClosed(FailKind::Budget, 0);
              }
@@ -351,7 +421,7 @@ index ce14d26..54725ac 100644
              let resolved = match entry.path().canonicalize() {
                  Ok(resolved) if resolved.starts_with(mount) && !is_link(&entry.path()) => resolved,
                  _ => continue,
-@@ -1614,6 +1683,9 @@ fn walk_find_fuzzy(
+@@ -1614,6 +1732,9 @@ fn walk_find_fuzzy(
              if !budget.take() {
                  return AliasOutcome::FailClosed(FailKind::Budget, 0);
              }
@@ -361,7 +431,7 @@ index ce14d26..54725ac 100644
              let resolved = match entry.path().canonicalize() {
                  Ok(resolved) if resolved.starts_with(mount) && !is_link(&entry.path()) => resolved,
                  _ => continue,
-@@ -1665,12 +1737,12 @@ mod tests {
+@@ -1665,12 +1786,12 @@ mod tests {
          std::fs::create_dir_all(mount.join("Album_ Sanitised_")).expect("sanitized dir");
          std::fs::create_dir_all(mount.join("Other Album")).expect("other dir");
  
@@ -380,7 +450,7 @@ index ce14d26..54725ac 100644
          let sanitized_file = mount.join("Album_ Sanitised_/cover.jpg");
          let other_cover = mount.join("Other Album/cover.jpg");
  
-@@ -1688,7 +1760,7 @@ mod tests {
+@@ -1688,7 +1809,7 @@ mod tests {
          // Step 1: parent + disc subfolder when parts.len() >= 3.
          assert_eq!(
              locator
@@ -389,7 +459,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              Some(disc_file)
          );
-@@ -1696,19 +1768,19 @@ mod tests {
+@@ -1696,19 +1817,19 @@ mod tests {
          // Step 2: exact leaf folder + NFC alias inside that exact folder.
          assert_eq!(
              locator
@@ -412,7 +482,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              Some(nfc_file)
          );
-@@ -1717,19 +1789,19 @@ mod tests {
+@@ -1717,19 +1838,19 @@ mod tests {
          // requiring matching leaf folder + known size.
          assert_eq!(
              locator
@@ -435,7 +505,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None,
              "peer walk must not match nested folder whose name does not match leaf"
-@@ -1738,13 +1810,13 @@ mod tests {
+@@ -1738,13 +1859,13 @@ mod tests {
          // Step 4: flat layout ONLY when parts.len() == 1.
          assert_eq!(
              locator
@@ -451,7 +521,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None,
              "nested remote filename must never match flat mount file even with known size"
-@@ -1782,16 +1854,16 @@ mod tests {
+@@ -1782,16 +1903,16 @@ mod tests {
          std::fs::create_dir_all(mount.join("bob/Sub2/Dup")).expect("bob sub2");
          std::fs::create_dir_all(&outside).expect("outside");
  
@@ -475,7 +545,7 @@ index ce14d26..54725ac 100644
              .expect("file link");
          std::os::unix::fs::symlink(&outside, mount.join("LinkedDir")).expect("dir link");
          std::os::unix::fs::symlink(&outside, mount.join("linked_peer")).expect("peer link");
-@@ -1801,7 +1873,7 @@ mod tests {
+@@ -1801,7 +1922,7 @@ mod tests {
          // Size mismatch refused.
          assert_eq!(
              locator
@@ -484,7 +554,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None
          );
-@@ -1817,7 +1889,7 @@ mod tests {
+@@ -1817,7 +1938,7 @@ mod tests {
          // Ambiguous duplicate inside peer-scoped folder refused.
          assert_eq!(
              locator
@@ -493,7 +563,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None
          );
-@@ -1827,7 +1899,7 @@ mod tests {
+@@ -1827,7 +1948,7 @@ mod tests {
              locator
                  .locate_for_removal(
                      "alice",
@@ -502,7 +572,7 @@ index ce14d26..54725ac 100644
                      Some(6),
                  )
                  .expect("locates"),
-@@ -1837,19 +1909,19 @@ mod tests {
+@@ -1837,19 +1958,19 @@ mod tests {
          // Symlinks (file, folder, peer dir) refused.
          assert_eq!(
              locator
@@ -525,7 +595,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None
          );
-@@ -1857,7 +1929,7 @@ mod tests {
+@@ -1857,7 +1978,7 @@ mod tests {
          // Traversal, empty name, NUL byte, and dot/slash usernames refused.
          assert_eq!(
              locator
@@ -534,7 +604,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None
          );
-@@ -1869,20 +1941,20 @@ mod tests {
+@@ -1869,20 +1990,20 @@ mod tests {
          );
          assert_eq!(
              locator
@@ -558,7 +628,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None
          );
-@@ -1915,31 +1987,31 @@ mod tests {
+@@ -1915,31 +2036,31 @@ mod tests {
          std::fs::create_dir_all(mount.join("Disc 1")).expect("top disc");
          std::fs::create_dir_all(mount.join("Locked")).expect("locked");
  
@@ -600,7 +670,7 @@ index ce14d26..54725ac 100644
          );
          assert_eq!(
              locator
-@@ -1964,7 +2036,7 @@ mod tests {
+@@ -1964,7 +2085,7 @@ mod tests {
          );
          assert_eq!(
              locator
@@ -609,7 +679,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              Some(box_track),
              "Box Set/Disc 1 is preferred over unrelated top-level Disc 1"
-@@ -1976,7 +2048,7 @@ mod tests {
+@@ -1976,7 +2097,7 @@ mod tests {
          std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
              .expect("chmod 000");
          let err = locator
@@ -618,7 +688,7 @@ index ce14d26..54725ac 100644
              .expect_err("unreadable album folder must surface I/O error");
          assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
      }
-@@ -1992,10 +2064,10 @@ mod tests {
+@@ -1992,10 +2113,10 @@ mod tests {
              .join("downloads");
          std::fs::create_dir_all(&mount).expect("mount");
  
@@ -633,7 +703,7 @@ index ce14d26..54725ac 100644
          for (path, bytes) in [
              (&top_disc1, b"top-11" as &[u8]),
              (&box_disc1, b"box-11"),
-@@ -2006,16 +2078,16 @@ mod tests {
+@@ -2006,16 +2127,16 @@ mod tests {
          }
  
          // Deep peer layout with same-size files across Disc 1 and Disc 2.
@@ -654,7 +724,7 @@ index ce14d26..54725ac 100644
          for path in [&nfc_disc1, &nfc_disc2] {
              std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
              std::fs::write(path, b"nfc-audio").expect("write");
-@@ -2023,26 +2095,22 @@ mod tests {
+@@ -2023,26 +2144,22 @@ mod tests {
  
          let locator = Locator::new(mount.clone(), None);
          assert_eq!(
@@ -685,7 +755,7 @@ index ce14d26..54725ac 100644
              Some(nfc_disc2),
              "NFC walk must disambiguate Disc 2 by parent suffix"
          );
-@@ -2069,10 +2137,10 @@ mod tests {
+@@ -2069,10 +2186,10 @@ mod tests {
  
      // slskd files a repeated download as `{name}_{ticks}{ext}`; the plain name
      // is gone (imported earlier), so only the numbered copies are left.
@@ -700,7 +770,7 @@ index ce14d26..54725ac 100644
  
      #[test]
      fn locate_file_takes_the_first_of_byte_identical_copies() {
-@@ -2112,13 +2180,13 @@ mod tests {
+@@ -2112,13 +2229,13 @@ mod tests {
          let (_scratch, mount) = mount_with(
              "locate-identical-nfc",
              &[
@@ -717,7 +787,7 @@ index ce14d26..54725ac 100644
          );
      }
  
-@@ -2158,8 +2226,8 @@ mod tests {
+@@ -2158,8 +2275,8 @@ mod tests {
          let (_scratch, mount) = mount_with(
              "locate-differ-nfc",
              &[
@@ -728,7 +798,7 @@ index ce14d26..54725ac 100644
              ],
          );
          assert_eq!(
-@@ -2170,7 +2238,7 @@ mod tests {
+@@ -2170,7 +2287,7 @@ mod tests {
  
          // Nine identical copies are one more than are compared.
          let names: Vec<String> = (1..=9)
@@ -737,7 +807,7 @@ index ce14d26..54725ac 100644
              .collect();
          let files: Vec<(&str, &[u8])> = names
              .iter()
-@@ -2222,8 +2290,8 @@ mod tests {
+@@ -2222,8 +2339,8 @@ mod tests {
              &[
                  (FIRST_COPY, &audio),
                  (SECOND_COPY, &audio),
@@ -748,7 +818,7 @@ index ce14d26..54725ac 100644
              ],
          );
          let locator = Locator::new(mount, None);
-@@ -2237,7 +2305,7 @@ mod tests {
+@@ -2237,7 +2354,7 @@ mod tests {
          // Two sanitised folders match the same remote folder.
          assert_eq!(
              locator
@@ -757,7 +827,7 @@ index ce14d26..54725ac 100644
                  .expect("locates"),
              None
          );
-@@ -2255,12 +2323,12 @@ mod tests {
+@@ -2255,12 +2372,12 @@ mod tests {
          std::fs::create_dir_all(&outside).expect("outside");
  
          let audio = vec![7_u8; 4096];
@@ -773,7 +843,7 @@ index ce14d26..54725ac 100644
          std::os::unix::fs::symlink(&secret, &link).expect("symlink");
  
          let matches = HashSet::from([real.clone(), link]);
-@@ -2272,9 +2340,9 @@ mod tests {
+@@ -2272,9 +2389,9 @@ mod tests {
  
          // A FIFO alongside an empty regular file must fail closed immediately
          // without blocking on open.
@@ -785,7 +855,7 @@ index ce14d26..54725ac 100644
          let status = std::process::Command::new("mkfifo")
              .arg(&fifo)
              .status()
-@@ -2299,8 +2367,8 @@ mod tests {
+@@ -2299,8 +2416,8 @@ mod tests {
          std::fs::create_dir_all(&mount).expect("mount");
  
          let audio = vec![9_u8; 200_000];
@@ -796,7 +866,7 @@ index ce14d26..54725ac 100644
          std::fs::write(&first, &audio).expect("first");
          std::fs::hard_link(&first, &second).expect("hardlink");
  
-@@ -2312,7 +2380,7 @@ mod tests {
+@@ -2312,7 +2429,7 @@ mod tests {
          );
  
          // A third distinct file with matching bytes still resolves to first.
@@ -805,7 +875,7 @@ index ce14d26..54725ac 100644
          std::fs::write(&copy, &audio).expect("copy");
          let matches = HashSet::from([copy, second.clone(), first.clone()]);
          assert_eq!(
-@@ -2324,7 +2392,7 @@ mod tests {
+@@ -2324,7 +2441,7 @@ mod tests {
          // A third distinct file with different bytes stays ambiguous.
          let mut altered = audio;
          altered[199_999] = 10;
@@ -814,7 +884,7 @@ index ce14d26..54725ac 100644
          std::fs::write(&diff, &altered).expect("diff");
          let matches = HashSet::from([diff, second, first]);
          assert_eq!(
-@@ -2333,4 +2401,106 @@ mod tests {
+@@ -2333,4 +2450,147 @@ mod tests {
              "hardlinks alongside a differing file stay ambiguous"
          );
      }
@@ -834,6 +904,47 @@ index ce14d26..54725ac 100644
 +        assert!(is_opus_conversion(r"Album/01 Track.flac"));
 +        assert!(!is_opus_conversion("Album/01 Track.flac.opus"));
 +        assert!(!is_opus_conversion("Album/01 Track.opus"));
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn conversion_temps_only_count_in_the_files_own_folders() {
++        let scratch = droppedneedle_kernel::test_support::ScratchDir::new("opus-conversion-temp")
++            .expect("scratch");
++        let mount = scratch.path().canonicalize().expect("scratch path");
++        std::fs::create_dir_all(mount.join("Album")).expect("album dir");
++        let names = vec![r"@@music\Album\01 Track.flac".to_owned()];
++        let located = vec![mount.join("Album/01 Track.opus")];
++
++        // Nothing converting yet.
++        assert!(!opus_conversion_in_progress(&mount, &names, &located));
++        // A visible (non-hidden) lookalike never counts.
++        std::fs::write(mount.join("Album/01 Track.opus.tmp.1.opus"), b"tmp").expect("visible");
++        assert!(!opus_conversion_in_progress(&mount, &names, &located));
++        std::fs::remove_file(mount.join("Album/01 Track.opus.tmp.1.opus")).expect("rm visible");
++        // Both hook temp spellings count, in the file's own folder.
++        for temp in [
++            ".02 Track.flac.flac2opus.42.tmp",
++            ".03 Track.opus.tmp.42.opus",
++        ] {
++            let path = mount.join("Album").join(temp);
++            std::fs::write(&path, b"tmp").expect("hidden temp");
++            assert!(
++                opus_conversion_in_progress(&mount, &names, &located),
++                "{temp} must read as converting"
++            );
++            std::fs::remove_file(&path).expect("rm temp");
++        }
++        // A temp in an unrelated folder does not hold this landing up, and
++        // a non-FLAC handle never reads as converting.
++        std::fs::create_dir_all(mount.join("Other")).expect("other dir");
++        std::fs::write(mount.join("Other/.x.flac.flac2opus.1.tmp"), b"tmp").expect("other temp");
++        assert!(!opus_conversion_in_progress(&mount, &names, &located));
++        assert!(!opus_conversion_in_progress(
++            &mount,
++            &["Album/01 Track.mp3".to_owned()],
++            &located
++        ));
 +    }
 +
 +    #[cfg(unix)]
@@ -922,7 +1033,7 @@ index ce14d26..54725ac 100644
 +    }
  }
 diff --git i/server/acquire/src/sources.rs w/server/acquire/src/sources.rs
-index 0f25fe8..e07ca83 100644
+index 0f25fe8..ff2b89a 100644
 --- i/server/acquire/src/sources.rs
 +++ w/server/acquire/src/sources.rs
 @@ -369,10 +369,17 @@ impl SlskdSource {
@@ -945,7 +1056,39 @@ index 0f25fe8..e07ca83 100644
                  });
              }
          }
-@@ -1075,7 +1082,11 @@ impl SlskdSource {
+@@ -398,6 +405,31 @@ impl SlskdSource {
+                 );
+             }
+         }
++        // While the download hook is still converting this handle's FLACs
++        // to Opus in place, report nothing landed yet: the files converted
++        // so far are a prefix of the album, and landing them now would
++        // import a partial copy and fail over. An empty report reads as
++        // files-missing, which a patient (poll-origin) landing waits out.
++        // Once no conversion temporary remains, whatever was located —
++        // complete or genuinely partial — lands as before.
++        if paths.len() < handle.filenames.len()
++            && let Ok(mount) = self.repo.downloads_folder().resolve()
++            && super::slskd::locate::opus_conversion_in_progress(
++                &mount,
++                &handle.filenames,
++                &paths
++                    .iter()
++                    .map(|file| file.path.clone())
++                    .collect::<Vec<_>>(),
++            )
++        {
++            tracing::info!(
++                located = paths.len(),
++                total = handle.filenames.len(),
++                "slskd FLAC to Opus conversion still in progress; landing waits"
++            );
++            return Ok(Vec::new());
++        }
+         Ok(paths)
+     }
+ 
+@@ -1075,7 +1107,11 @@ impl SlskdSource {
                  else {
                      continue;
                  };
