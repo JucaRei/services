@@ -368,10 +368,12 @@ por timeout de TLS.
     **`outcome="imported" imported=15`** em
     `library/Within Temptation/The Unforgiving (2011)/` (`.opus` ~127 kbps),
     `downloads/` limpo. Log de espera durante a conversão confirmado.
-  - Imagem funcional `b4d864099ffa` deployada e validada nos dois E2Es. Build
-    seguinte (`95972d0ba4d8`) só troca o texto do log para “download to Opus”
-    (não afeta comportamento); deploy pendente só por bloqueio de SSH
-    (agente sem a chave `~/.ssh/nitro` — rodar `ssh-add ~/.ssh/nitro`).
+  - Imagem funcional `b4d864099ffa` deployada e validada nos dois E2Es.
+    Build 5 `95972d0ba4d8` (só troca o texto do log para “download to Opus”)
+    **carregada e redeployada** após o `ssh-add ~/.ssh/nitro` do usuário:
+    container recriado, `/health`=200, login bearer OK e receita preservada
+    (`quality_min=mp3_256`, status `valid`). Library conferida: 43 `.opus`
+    (Amaranthe 15 + Beast 13 + Within Temptation 15).
 - [x] **Gluetun preparado e comentado** no `music/slskd/docker-compose.yaml`
       (+ `GLUETUN_*`/`WIREGUARD_*` vazios no `.env.example`), rota atual
       mantida pela `wg0` do gateway. Compose validado com `podman-compose
