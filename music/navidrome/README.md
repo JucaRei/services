@@ -7,7 +7,7 @@ no host Transpeed essa árvore é `/mnt/hd1/Music/`).
 > **Estado (2026-12-22): instalado e validado.** LXC **`player`**
 > (unprivileged, AlmaLinux 9.9) no Transpeed `10.10.10.66`, Navidrome via
 > Podman **rootful dentro da LXC** (padrão do `almadocker`), HTTP 200 em
-> `http://10.10.10.66:4533/ping` (DNAT no host). Scan inicial importou as
+> `http://10.10.10.66:4533/ping` e `https://navidrome.home.lan/ping` (Caddy do gateway, TLS interno) (DNAT no host). Scan inicial importou as
 > **43 faixas** da library. Falta só o usuário criar o admin na UI no
 > primeiro acesso.
 
