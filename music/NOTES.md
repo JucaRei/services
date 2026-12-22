@@ -426,10 +426,13 @@ por timeout de TLS.
       faixa, `GET /library/tracks/{id}/similar` + similaridade no
       Subsonic/`sonicSimilarity`). Estava **off**; ligada via
       `PUT /api/v3/settings/library/sound-analysis`
-      (`sound_analysis_enabled=true`). Estado: `running`, ETA inicial
-      ~572s recalculado p/ ~7404s (**~2h** p/ 54 faixas no Celeron da
-      LXC 230; container a ~119% CPU) — roda em background sem travar o
-      serviço. `/similar` responde 404 enquanto a faixa não é analisada.
+      (`sound_analysis_enabled=true`). Estado medido: `running`, CPU
+      ~115% do container, mas **0/54 analisadas após ~17 min** (primeira
+      faixa ainda não concluiu; estimativa interna ~7400s ≈ 2h) — o
+      MusicNN/tract neste Celeron 1-core é lento demais p/ uso prático
+      imediato. Fica ligado em background (não trava o serviço);
+      `/similar` responde 404 enquanto a faixa não é analisada. Quem
+      cobre similaridade hoje é o sonic-bridge lite (abaixo).
 - [x] **sonic-bridge (lite) como serviço nativo na `player`** (2026-12-22):
       `music/sonic-bridge/` (script + units systemd versionadas em
       `music/sonic-bridge/systemd/`). Análise librosa (excerto 90s,
