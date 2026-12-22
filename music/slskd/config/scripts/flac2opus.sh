@@ -2,6 +2,14 @@
 set -eu
 
 SRC_ROOT="/app/downloads"
+# Melhor custo-benefício áudio/espaço neste formato: Opus a 128k VBR
+# (alvo; o VBR sem teto gasta bits só onde a música pede), esforço máximo
+# de compressão (10) com aplicação de áudio — o teto de qualidade do
+# libopus nessa taxa, ~metade do tamanho de um MP3 256k de qualidade
+# equivalente. Não baixar o alvo sem rever a faixa de qualidade do
+# DroppedNeedle: Opus abaixo de ~112 kbps sai da faixa mp3_320 que a
+# política (`quality_min=mp3_320`) aceita. `OPUS_BITRATE` permite baixar
+# mesmo assim (ex.: 96k) ciente disso.
 BITRATE="${OPUS_BITRATE:-128k}"
 
 # Extrai o diretório baixado do JSON enviado pelo slskd no evento
@@ -55,7 +63,15 @@ is_valid_opus() {
   awk -v d="$duration" 'BEGIN { exit !(d > 0) }'
 }
 
-find "$REAL_DIR" -type f -iname '*.flac' > "$LIST_FILE"
+# Downloads preferidos, nesta ordem de qualidade: FLAC (e os demais
+# lossless: WAV/APE/WV, M4A-ALAC) primeiro; sem eles, o melhor lossy que o
+# DroppedNeedle baixou (MP3 320, M4A/AAC). Tudo vira Opus 128k VBR no mesmo
+# diretório: sem re-codificar um .opus/.ogg que já seja Opus (fora daqui,
+# esses pousam como estão e o DroppedNeedle os importa nativos).
+find "$REAL_DIR" -type f \( \
+    -iname '*.flac' -o -iname '*.mp3' -o -iname '*.m4a' \
+    -o -iname '*.wav' -o -iname '*.ape' -o -iname '*.wv' \
+  \) > "$LIST_FILE"
 
 while IFS= read -r file; do
   name="${file##*/}"
@@ -65,18 +81,19 @@ while IFS= read -r file; do
   esac
 
   dir="${file%/*}"
-  stem="${name%.[Ff][Ll][Aa][Cc]}"
+  # Stem é tudo antes da ÚLTIMA extensão (nomes têm pontos: "01. Track.flac").
+  stem="${name%.*}"
   out="${dir}/${stem}.opus"
 
-  # Se o .opus já existir e for um Opus válido, apenas remove o .flac residual
-  # (idempotência em reexecuções do evento).
+  # Se o .opus já existir e for um Opus válido, apenas remove o arquivo
+  # original residual (idempotência em reexecuções do evento).
   if is_valid_opus "$out"; then
     rm -f "$file"
     continue
   fi
 
-  # Esconde o FLAC de entrada antes de converter: o DroppedNeedle ignora
-  # arquivos ocultos e não pode importar um FLAC em conversão.
+  # Esconde o arquivo de entrada antes de converter: o DroppedNeedle ignora
+  # arquivos ocultos e não pode importar um arquivo em conversão.
   hidden="${dir}/.${name}.flac2opus.$$.tmp"
   if ! mv "$file" "$hidden"; then
     continue
@@ -89,9 +106,10 @@ while IFS= read -r file; do
   rm -f "$TMP_FILE"
   if ffmpeg -nostdin -loglevel error -y -i "$hidden" \
       -map 0:a:0 -c:a libopus -b:a "$BITRATE" -vbr on -compression_level 10 \
+      -application audio \
       -map_metadata 0 "$TMP_FILE" \
     && is_valid_opus "$TMP_FILE"; then
-    # Só substitui o destino e apaga o FLAC original após validar o temporário.
+    # Só substitui o destino e apaga o original após validar o temporário.
     mv -f "$TMP_FILE" "$out"
     TMP_FILE=""
     rm -f "$hidden"
@@ -100,7 +118,7 @@ while IFS= read -r file; do
   else
     rm -f "$TMP_FILE"
     TMP_FILE=""
-    # Restaura o FLAC original para nova tentativa futura.
+    # Restaura o arquivo original para nova tentativa futura.
     mv "$hidden" "$file" 2>/dev/null || true
     if [ -e "$hidden" ]; then
       HIDDEN_FILE="$hidden"

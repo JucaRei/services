@@ -58,30 +58,53 @@ def read_credentials():
 
 
 def pick_candidate(candidates):
-    """Best small Soulseek FLAC candidate whose files are all .flac.
-
-    Prefers peers with a free upload slot and a short queue: a peer
-    without a slot may report the remaining files as failed after the
-    first one (observed with Vorchuchelo2 in the first E2E run).
+    """Best Soulseek candidate by the house preference: FLAC (or another
+    lossless container) first, then the best lossy source — MP3 at
+    320 kbps, then M4A, then MP3 at 256 kbps. Everything the hook can
+    convert lands as Opus. Within a group, peers with a free upload slot
+    and a short queue win: a peer without a slot may report the remaining
+    files as failed after the first one (observed with Vorchuchelo2).
     """
+    def group_of(c):
+        exts = {
+            (f.get("extension") or f.get("filename", "").rsplit(".", 1)[-1]).lower()
+            for f in c.get("files", [])
+            if f.get("filename")
+        }
+        audio = exts & {"flac", "mp3", "m4a", "wav", "ape", "wv", "opus", "ogg"}
+        if not audio or len(audio) != 1:
+            return None
+        ext = next(iter(audio))
+        if ext in ("flac", "wav", "ape", "wv"):
+            return 0
+        bitrates = [f["bitrate"] for f in c.get("files", []) if f.get("bitrate")]
+        lowest = min(bitrates) if bitrates else None
+        if ext == "mp3":
+            if lowest is not None and lowest >= 320:
+                return 1
+            if lowest is not None and lowest >= 256:
+                return 3
+            return None
+        if ext == "m4a":
+            return 2
+        if ext == "opus":
+            return 2
+        return None
+
     best = None
     for c in candidates:
-        if c.get("source") != "soulseek":
+        if c.get("source") != "soulseek" or c.get("refusal"):
             continue
-        fmt = (c.get("format") or "").upper()
-        files = [f.get("filename", "") for f in c.get("files", [])]
-        if "FLAC" not in fmt or not files:
-            continue
-        if not all(f.lower().endswith(".flac") for f in files):
-            continue
-        if c.get("refusal"):
+        group = group_of(c)
+        if group is None:
             continue
         queue = c.get("queue_length")
         score = (
+            group,
             0 if c.get("has_free_slot") else 1,
             queue if isinstance(queue, int) else 10**6,
             -(c.get("upload_speed") or 0),
-            len(files),
+            c.get("file_count") or 0,
             c.get("size_bytes") or 0,
         )
         if best is None or score < best[0]:

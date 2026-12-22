@@ -6,7 +6,9 @@ Soulseek exclusivamente pelo túnel WireGuard da OCI (`155.181.176.184`).
 Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
 `.flac` para `.opus` (128k VBR) no mesmo diretório de `downloads`; o
 DroppedNeedle importa e tagueia o `.opus` em
-`/mnt/transpeed1/Music/library`, de onde Navidrome e Jellyfin fazem o scan.
+`/mnt/transpeed1/Music/library`, que o Navidrome escaneia p/ streaming de
+música. O Jellyfin desta casa é **só p/ vídeos** (NanoPi/gateway, shares de
+filmes/séries/animes) — não escaneia a library de música.
 
 > Equivalente, neste homelab, ao bloco `slskd + Gluetun` do fluxo de
 > referência (DroppedNeedle / sonic-bridge / Navidrome / Jellyfin): o
@@ -46,7 +48,8 @@ Soulseek <-> wg0 (OCI) <-> LXC 10.10.10.230:50300/50301
                                                │
                                      DroppedNeedle (import .opus)
                                                │
-                                     Navidrome / Jellyfin
+                                     Navidrome (música)
+                                               Jellyfin: só vídeos, outra stack
 ```
 
 ---

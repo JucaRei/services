@@ -32,7 +32,8 @@ Soulseek ──► slskd (LXC 10.10.10.230, :5030/:5031/:50300)
                 │  localiza .flac remoto → .opus local, ignora tamanho anunciado,
                 │  julga Opus 128k VBR na faixa mp3_320 da receita, importa/tagueia
                 ▼
-            /data/library (= /mnt/transpeed1/Music/library) ──► Navidrome/Jellyfin
+            /data/library (= /mnt/transpeed1/Music/library) ──► Navidrome (música)
+            Jellyfin: só vídeos (NanoPi/gateway, outra stack) — não escaneia música
             /app/share-temp compartilhado pelo slskd (uploads) — 112 .opus convertidos
 ```
 
@@ -185,7 +186,7 @@ preservados" sem reconferir.
 | `music/droppedneedle/Dockerfile.slim` | Build enxuto (preferido hoje). O `Dockerfile` upstream completo também funciona, é só mais lento. |
 | `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
 | `music/droppedneedle/docker-compose.yaml` | DN rootless, host net, `keep-id`, imagem `localhost/droppedneedle:3.5.0-opus`. |
-| `music/navidrome/docker-compose.yaml` | Navidrome no Transpeed (`10.10.10.66`), lê a library. |
+| `music/navidrome/docker-compose.yaml` + `README.md` | Navidrome na **LXC Alma do Transpeed** (`10.10.10.66`, a instalar), lê `/mnt/hd1/Music/library`. |
 | `music/NOTES.md` | Este documento. |
 
 ## 5. Como construir a imagem do DroppedNeedle (caminho recomendado)
@@ -342,10 +343,19 @@ por timeout de TLS.
       `ffprobe -show_entries stream_tags`, sensível a caixa) e `downloads/`
       limpo pela cleanup. As 3 faixas parciais de Beast In Black (run
       anterior) seguem na library; completar aquele álbum é opcional.
-- [ ] O `.m4a` „faltante" do inventário (42→41 em `share-temp`, §3.4) —
-      não investigado; nenhuma remoção foi feita por este fluxo.
-- [ ] Navidrome: compose existe em `music/navidrome/`; não faz parte deste
-      fluxo — validar separado no Transpeed.
+- [x] `.m4a` 42→41 em `share-temp` esclarecido (2026-12-22): a
+      `playlist.m3u` referencia 40 `.m4a` e **todos estão no disco** (sem
+      referência quebrada); o disco tem 41 = os 40 da playlist +
+      `03. Pretty Maids - Little Drops Of Heaven.m4a` (fora da playlist).
+      Nenhuma remoção pelo fluxo; o `42` do inventário inicial foi erro de
+      contagem. `share-temp` segue com 112 `.opus` intocados.
+- [ ] Navidrome: **alvo decidido = LXC AlmaLinux no Transpeed**
+      (`10.10.10.66`, host Armbian ARM64 sem `lxc`/`podman` ainda; o usuário
+      vai instalar). Não é a LXC 230. Criado `music/navidrome/README.md`
+      com o passo a passo (bind `/mnt/hd1/Music/library` do host p/ dentro
+      da LXC, SELinux `:Z` do Alma) e corrigido o `.env.example`
+      (`Musicas`→`Music`, path que não existia). Nada no ar ainda
+      (`:4533` fechado em 10.10.10.66).
 
 ## 8. Acesso e segredos (regras, nunca valores aqui)
 
@@ -529,3 +539,23 @@ LXC 10.10.10.230) para: (1) verificar saúde de slskd e DroppedNeedle,
   backup tarball na LXC + md5; pastas antigas preservadas até confirmação.
 - Builds/clones fora de `/tmp` (tmpfs volátil) — lição do incidente §3.5.
 - Um bind CIFS único (`/data`), sem `:Z`; locais com `:Z`; MTU 1380 na LXC.
+
+
+## 12. Estado-alvo (diagrama do usuário) vs. atual
+
+Diagrama de referência guardado pelo usuário (2026-12-22): amigos/família →
+Nginx Proxy Manager (HTTPS) → DroppedNeedle e sonic-bridge (custom) →
+slskd/Gluetun → Soulseek; DN verifica/taggeia p/ a music library (share),
+Downtify importa YouTube/Spotify p/ a mesma library; Navidrome e Jellyfin
+escaneiam; Navidrome alimenta o AudioMuse-AI (`sonic analysis`), que o
+sonic-bridge consulta ("who sounds alike?").
+
+| Peça do diagrama | Atual | Delta |
+| --- | --- | --- |
+| Nginx Proxy Manager (HTTPS) | Acesso direto na LAN (`:8688`, `:5030`) | Futuro: publicar via NPM com domínio do usuário. |
+| sonic-bridge (custom) | Não existe | Futuro (custom do usuário). |
+| AudioMuse-AI | Não existe | Futuro; consumiria Navidrome/library. |
+| Downtify | Não implantado como serviço | O DN já tem sync interno (Spotify/Deemix) — avaliar antes de duplicar. |
+| Gluetun | Equivalente atual: **WireGuard `wg0` da OCI/gateway** (o slskd sai pelo túnel, DNAT 50300/50301) — é a rota preferida do usuário hoje | Serviço `gluetun` **preparado e comentado** no `music/slskd/docker-compose.yaml` (+ vars `GLUETUN_*`/`WIREGUARD_*` no `.env.example`, sem chaves reais). Para trocar: descomentar o bloco + `network_mode: service:gluetun` no slskd. Ressalva: exige `NET_ADMIN`+`/dev/net/tun` (LXC unprivileged pode não conceder). |
+| Jellyfin escaneando música | **Não** — Jellyfin é só vídeos (NanoPi R3S/gateway, CIFS/NFS de filmes/séries/animes, ver Obsidian `Linux/Openwrt/Machines/NanoPi R3S/Docker Composes/Jellyfin.md`) | Decisão do usuário (2026-12-22): Jellyfin só vídeos; música via Navidrome. |
+| Navidrome | A instalar na **LXC Alma do Transpeed** (§7, `music/navidrome/README.md`) | Pendente do usuário. |

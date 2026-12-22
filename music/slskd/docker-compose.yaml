@@ -17,6 +17,11 @@ services:
     # network_mode host evita o `pasta` do Podman rootless, que trava
     # dentro deste LXC unprivileged; o slskd escuta direto em 5030/5031/50300.
     network_mode: host
+    # ALTERNATIVA FUTURA (hoje NÃO usada): rotear a rede do slskd pelo
+    # Gluetun abaixo em vez da rota atual (`wg0` da OCI no gateway). Para
+    # habilitar: descomentar o serviço `gluetun`, trocar esta linha por
+    # `network_mode: service:gluetun` e descomentar os ports do gluetun.
+    # network_mode: service:gluetun
     userns_mode: keep-id
     env_file:
       - .env
@@ -38,3 +43,38 @@ services:
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/downloads:/app/downloads
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/share-temp:/app/share-temp
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/library:/app/library
+
+  # ---------------------------------------------------------------------------
+  # Gluetun — OPCIONAL E DESABILITADO (comentado de propósito).
+  #
+  # Hoje a saída Soulseek do slskd vai pela rota do gateway OCI (`wg0`,
+  # 10.10.10.23): é a forma preferida nesta casa. Este serviço fica aqui
+  # só para, se um dia a decisão mudar, bastar descomentar este bloco,
+  # descomentar `network_mode: service:gluetun` no slskd acima e preencher
+  # as variáveis `GLUETUN_*`/`WIREGUARD_*` no `.env` (nunca via compose).
+  #
+  # Atenção LXC unprivileged/rootless: o Gluetun precisa de NET_ADMIN e de
+  # `/dev/net/tun`; se o LXC não conceder os dois, ele não sobe — nesse
+  # caso a rota pelo gateway (`wg0`) continua sendo o caminho suportado.
+  # ---------------------------------------------------------------------------
+  # gluetun:
+  #   image: qmcgaw/gluetun:latest
+  #   container_name: gluetun
+  #   restart: unless-stopped
+  #   cap_add:
+  #     - NET_ADMIN
+  #   devices:
+  #     - /dev/net/tun:/dev/net/tun
+  #   environment:
+  #     - VPN_SERVICE_PROVIDER=${GLUETUN_VPN_SERVICE_PROVIDER:-custom}
+  #     - VPN_TYPE=${GLUETUN_VPN_TYPE:-wireguard}
+  #     - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
+  #     - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+  #     - WIREGUARD_ENDPOINT_IP=${WIREGUARD_ENDPOINT_IP}
+  #     - WIREGUARD_ENDPOINT_PORT=${WIREGUARD_ENDPOINT_PORT:-51820}
+  #     - WIREGUARD_DNS=${WIREGUARD_DNS:-10.10.10.1}
+  #     - TZ=${TZ:-America/Sao_Paulo}
+  #   ports:
+  #     - 5030:5030
+  #     - 5031:5031
+  #     - 50300:50300
