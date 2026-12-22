@@ -12,7 +12,7 @@ RUN npm install -g --no-audit --no-fund "$(node -p "require('./package.json').pa
 
 COPY frontend/ ./
 ENV DROPPEDNEEDLE_BASE_PATH_PLACEHOLDER=1
-ENV NODE_OPTIONS="--max-old-space-size=768"
+ENV NODE_OPTIONS="--max-old-space-size=1536"
 RUN pnpm run build
 
 # --- 2. Builder Rust (AlmaLinux 8 para compatibilidade glibc 2.28) ---
