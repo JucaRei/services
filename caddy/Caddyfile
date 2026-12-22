@@ -176,6 +176,19 @@ crowdsec.home.lan {
     tls internal
 }
 
+# Música: DroppedNeedle (LXC 230) e Navidrome (LXC player no Transpeed)
+droppedneedle.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.230:8688
+    tls internal
+}
+
+navidrome.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.66:4533
+    tls internal
+}
+
 # ------------------------------------------------------------------------------
 # 3. ACESSO EXTERNO SEGURO (HTTPS Automático via Let's Encrypt / Domínio Público)
 # ------------------------------------------------------------------------------

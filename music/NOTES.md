@@ -644,7 +644,23 @@ LXC 10.10.10.230) para: (1) verificar saúde de slskd e DroppedNeedle,
 - Um bind CIFS único (`/data`), sem `:Z`; locais com `:Z`; MTU 1380 na LXC.
 
 
-## 12. Estado-alvo (diagrama do usuário) vs. atual
+## 12. HTTPS no Caddy do gateway (2026-12-22)
+
+Publicados no Caddy existente da casa (LXC harden `10.10.10.27`, TLS
+interno, wildcard DNS `*.home.lan` já existia no Technitium):
+
+- `https://droppedneedle.home.lan` → `10.10.10.230:8688`
+- `https://navidrome.home.lan` → `10.10.10.66:4533`
+
+Validados com `curl -k` (200 nos dois; certs `internal` obtidos no log).
+Blocos versionados em `caddy/Caddyfile` (raiz do repo) e deployados em
+`~/workspace/services/caddy/Caddyfile` no gateway (backup
+`Caddyfile.bak.premusic` ao lado). ⚠️ Bind-mount de arquivo único: copiar
+por cima (`cp`/scp) troca o inode e o `reload` diz “unchanged” — depois
+de copiar, **reiniciar o container** `caddy-proxy` (ou escrever por
+truncamento `cat >` no inode certo; o restart é o caminho seguro).
+
+## 13. Estado-alvo (diagrama do usuário) vs. atual
 
 Diagrama de referência guardado pelo usuário (2026-12-22): amigos/família →
 Nginx Proxy Manager (HTTPS) → DroppedNeedle e sonic-bridge (custom) →
@@ -655,7 +671,7 @@ sonic-bridge consulta ("who sounds alike?").
 
 | Peça do diagrama | Atual | Delta |
 | --- | --- | --- |
-| Nginx Proxy Manager (HTTPS) | Acesso direto na LAN (`:8688`, `:5030`) | Futuro: publicar via NPM com domínio do usuário. |
+| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan` e `navidrome.home.lan` (HTTPS interno, §12) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
 | sonic-bridge (custom) | Não existe | Futuro (custom do usuário). |
 | AudioMuse-AI | Não existe | Futuro; consumiria Navidrome/library. |
 | Downtify | Não implantado como serviço | O DN já tem sync interno (Spotify/Deemix) — avaliar antes de duplicar. |

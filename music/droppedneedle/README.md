@@ -107,7 +107,7 @@ no upstream v3.5.0 (`0ad5da8`; a tag atual `v3.5.0` é `e54e8b8` e o patch
 aplica limpo nela) com `patches/opus-import.patch`. Ela foi
 validada com o `slskd` `0.26.2.0`. A autenticação inicial e a configuração do
 cliente de download/biblioteca são feitas pela UI em
-`http://10.10.10.230:8688` ou pela API v3.
+`http://10.10.10.230:8688`, `https://droppedneedle.home.lan` (Caddy do gateway, TLS interno) ou pela API v3.
 
 O script `build.sh` automatiza o build direto no servidor usando
 `nice -n 15 ionice -c 3`, `--cpu-period` / `--cpu-quota` (80% da CPU),
