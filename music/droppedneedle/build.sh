@@ -1,9 +1,10 @@
-cat <<'EOF' > /home/juca/workspace/lab/services/music/droppedneedle/build.sh
 #!/bin/sh
 set -eu
 
 REF="0ad5da8"
-PATCH="$(pwd)/patches/opus-import.patch"
+BASE_DIR="$(pwd)"
+PATCH="${BASE_DIR}/patches/opus-import.patch"
+DOCKERFILE="${BASE_DIR}/Dockerfile.slim"
 WORKDIR="$(mktemp -d /tmp/droppedneedle-build.XXXXXX)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -19,13 +20,16 @@ CARGO_JOBS="$(awk -v c="$TOTAL_CPUS" 'BEGIN { j = int(c * 0.80); if (j < 1) j = 
 
 echo "Limites: CPU=${CPU_QUOTA}/${CPU_PERIOD} (80%) | RAM=${MEM_LIMIT_MB}m (swap=${MEM_SWAP_MB}m) | CARGO_BUILD_JOBS=${CARGO_JOBS}"
 
-# 1. Baixa o código oficial e aplica o patch Opus
-git clone https://github.com/DroppedNeedle/DroppedNeedle.git "$WORKDIR"
+# 1. Shallow fetch apenas do commit 0ad5da8 (mais rápido e leve)
+mkdir -p "$WORKDIR"
 cd "$WORKDIR"
-git checkout "$REF"
+git init -q
+git remote add origin https://github.com/DroppedNeedle/DroppedNeedle.git
+git fetch --depth 1 origin "$REF"
+git checkout -q FETCH_HEAD
 git apply "$PATCH"
 
-# 2. Compila com baixa prioridade para não travar SSH/slskd
+# 2. Build usando o Dockerfile.slim com baixa prioridade
 nice -n 15 ionice -c 3 podman build \
   --isolation chroot \
   --network host \
@@ -35,7 +39,5 @@ nice -n 15 ionice -c 3 podman build \
   --memory-swap="${MEM_SWAP_MB}m" \
   --build-arg CARGO_PROFILE=release \
   --build-arg CARGO_BUILD_JOBS="$CARGO_JOBS" \
+  -f "$DOCKERFILE" \
   -t localhost/droppedneedle:3.5.0-opus .
-EOF
-
-chmod +x /home/juca/workspace/lab/services/music/droppedneedle/build.sh

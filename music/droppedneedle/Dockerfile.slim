@@ -1,0 +1,113 @@
+ARG CARGO_PROFILE=release
+ARG PLUGIN_PYTHON=0
+
+# --- 1. Frontend ---
+FROM node:26.14.0-bookworm-slim AS frontend
+WORKDIR /app/frontend
+ENV PNPM_HOME="/pnpm" PATH="$PNPM_HOME:$PATH"
+
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml frontend/.npmrc ./
+RUN npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")" \
+    && pnpm install --frozen-lockfile
+
+COPY frontend/ ./
+ENV DROPPEDNEEDLE_BASE_PATH_PLACEHOLDER=1
+RUN pnpm run build
+
+# --- 2. Builder Rust (AlmaLinux 8 para compatibilidade glibc 2.28) ---
+FROM almalinux:8.10@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342 AS builder
+ARG CARGO_PROFILE
+ARG CARGO_BUILD_JOBS=1
+
+RUN dnf install -y --setopt=install_weak_deps=False cmake gcc-toolset-13-gcc gcc-toolset-13-binutils make \
+    && dnf clean all
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/opt/rh/gcc-toolset-13/root/usr/bin:$PATH \
+    LIBSQLITE3_FLAGS="-DSQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_ENABLE_STAT4" \
+    CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
+
+ARG RUSTUP_VERSION=1.29.3
+RUN case "$(uname -m)" in \
+        x86_64) sha256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;; \
+        aarch64) sha256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;; \
+        *) exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 3 -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/$(uname -m)-unknown-linux-gnu/rustup-init" \
+    && echo "${sha256}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod 0755 /tmp/rustup-init \
+    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
+    && rm /tmp/rustup-init
+
+WORKDIR /app
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install
+
+COPY server/ ./server/
+COPY sdk/ ./sdk/
+COPY frontend/src/lib/stores/customCssRules.json ./frontend/src/lib/stores/customCssRules.json
+COPY frontend/static/fonts/anton-latin.woff2 frontend/static/fonts/inter-latin.woff2 frontend/static/fonts/ibmplexmono-400-latin.woff2 frontend/static/fonts/ibmplexmono-600-latin.woff2 ./frontend/static/fonts/
+
+RUN cargo build --profile "$CARGO_PROFILE" --locked --manifest-path server/Cargo.toml --bins -p droppedneedle -p droppedneedle-tool \
+    && mkdir /out \
+    && cp "server/target/$CARGO_PROFILE/droppedneedle" "server/target/$CARGO_PROFILE/droppedneedle-tool" /out/ \
+    && strip /out/droppedneedle /out/droppedneedle-tool \
+    && rm -rf server/target
+
+# --- 3. FFmpeg slim (sem docs/sources) ---
+FROM debian:bookworm-slim AS ffmpeg
+ARG FFMPEG_VERSION=9.0.2
+ARG FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates curl libmp3lame-dev libopus-dev nasm pkg-config xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+RUN curl -fsSL --retry 3 -o "ffmpeg-${FFMPEG_VERSION}.tar.xz" "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+    && echo "${FFMPEG_SHA256}  ffmpeg-${FFMPEG_VERSION}.tar.xz" | sha256sum -c - \
+    && tar xf "ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+    && cd "ffmpeg-${FFMPEG_VERSION}" \
+    && ./configure \
+        --disable-debug --disable-everything --disable-autodetect --disable-network \
+        --disable-doc --disable-ffplay --disable-ffprobe --disable-avdevice --disable-swscale \
+        --enable-libmp3lame --enable-libopus \
+        --enable-protocol=file,pipe \
+        --enable-demuxer=aac,flac,matroska,mov,mp3,ogg,wav \
+        --enable-parser=aac,flac,mpegaudio,opus,vorbis \
+        --enable-decoder=aac,adpcm_ima_wav,adpcm_ms,alac,flac,mp3,mp3float,opus,pcm_alaw,pcm_f32le,pcm_f64le,pcm_mulaw,pcm_s16le,pcm_s24le,pcm_s32le,pcm_u8,vorbis \
+        --enable-encoder=aac,flac,libmp3lame,libopus \
+        --enable-muxer=flac,mp3,mpegts,ogg \
+        --enable-filter=aformat,anull,aresample,atrim \
+    && make -j"$(nproc)" ffmpeg \
+    && strip ffmpeg \
+    && mv ffmpeg /usr/local/bin/ffmpeg
+
+# --- 4. Runtime final ---
+FROM debian:bookworm-slim
+ARG PLUGIN_PYTHON=0
+ENV PORT=8688
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libmp3lame0 libopus0 tini tzdata \
+    && if [ "$PLUGIN_PYTHON" = "1" ]; then apt-get install -y --no-install-recommends python3; fi \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r -g 1000 droppedneedle \
+    && useradd -r -u 1000 -g droppedneedle -d /nonexistent -s /sbin/nologin droppedneedle \
+    && mkdir -p /app/cache /app/config /app/plugins /app/imports \
+    && chown droppedneedle:droppedneedle /app/cache /app/config /app/plugins /app/imports
+
+COPY --from=ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --chmod=0755 entrypoint.sh /app/entrypoint.sh
+COPY --from=frontend /app/frontend/build /app/static
+COPY --from=builder /out/droppedneedle /usr/local/bin/droppedneedle
+COPY --from=builder /out/droppedneedle-tool /usr/local/bin/droppedneedle-tool
+
+EXPOSE 8688
+HEALTHCHECK --interval=30s --timeout=10s --start-period=600s --start-interval=5s --retries=3 \
+    CMD ["droppedneedle", "--health-check"]
+
+ENTRYPOINT ["tini", "--", "/app/entrypoint.sh"]
+CMD ["droppedneedle"]
