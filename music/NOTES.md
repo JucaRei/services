@@ -390,13 +390,64 @@ por timeout de TLS.
       `03. Pretty Maids - Little Drops Of Heaven.m4a` (fora da playlist).
       Nenhuma remoção pelo fluxo; o `42` do inventário inicial foi erro de
       contagem. `share-temp` segue com 112 `.opus` intocados.
-- [ ] Navidrome: **alvo decidido = LXC AlmaLinux no Transpeed**
-      (`10.10.10.66`, host Armbian ARM64 sem `lxc`/`podman` ainda; o usuário
-      vai instalar). Não é a LXC 230. Criado `music/navidrome/README.md`
-      com o passo a passo (bind `/mnt/hd1/Music/library` do host p/ dentro
-      da LXC, SELinux `:Z` do Alma) e corrigido o `.env.example`
-      (`Musicas`→`Music`, path que não existia). Nada no ar ainda
-      (`:4533` fechado em 10.10.10.66).
+- [x] **Navidrome validado localmente** (2026-12-22): imagem
+      `deluan/navidrome` subiu no host de teste com amostras reais da
+      library (28 `.opus`): `/ping` 200 e scan importou **15 + 13 faixas**.
+      Container de teste removido.
+- [x] **LXC `player` criada no Transpeed (unprivileged)** — desvio
+      documentado: o pedido era Ubuntu 26.04, mas **Ubuntu 26.04, Ubuntu
+      24.04 e Debian 12 não sobem** como unprivileged neste kernel
+      (`systemd` morre antes do journal: `Failed to create /init.scope
+      control group: Permission denied`; reproduzido nas três distros e
+      até com a config clonada do `almadocker`). **AlmaLinux 9.9 subiu**
+      (mesmo padrão do `almadocker`, que roda há 15 dias) e foi adotada.
+      Detalhes:
+  - Criada como usuário `juca` (unprivileged, idmap `0→100000`), config
+    clonada do `almadocker` (`~/.local/share/lxc/player/config`) +
+    limites: `memory.max=1.5GiB`, `memory.high=1.125GiB`,
+    `memory.swap.max=1GiB`, `cpu.weight=500`, `pids.max=2048`,
+    `net.ipv4.ip_forward=1`, autostart delay 10.
+  - Rede: macvlan **não suportado** pelo driver → veth/lxcbr0 NAT
+    (lease fixo `10.0.3.179` via hwaddr+`dhcp-host`); publicação via DNAT no host (`:4533`).
+  - Bind somente-leitura `/mnt/hd1/Music/library` (host exFAT) →
+    43 `.opus` visíveis dentro.
+  - **Start só via scope delegado**: `systemd-run --user --scope
+    -p Delegate=yes --collect lxc-start -n player` (partir de sessão SSH
+    comum falha no `/init.scope`). Autostart do host usa o serviço de
+    usuário (lingering ok), como as outras LXC unprivileged.
+  - `io.weight` removido: controller `io` não existe neste kernel
+    (start abortava). Rootfs/imagens ficam no eMMC do host
+    (`~/.local/share/lxc/player/rootfs`); **não** usar `/mnt/hd1`
+    (exFAT) p/ rootfs/imagens de container.
+  - Usuário `juca` criado dentro (senha definida pelo usuário, **não**
+    registrada em doc algum) + chave SSH `nitro.pub` instalada.
+- [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
+      da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
+      scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT
+      `10.10.10.66:4533` (unit de host `lxc-player-nat.service`, cópia em
+      `music/navidrome/host/`, enabled+active). Falta só criar o admin
+      na UI no primeiro acesso.
+- [x] **Autostart das LXC unprivileged do Transpeed sem login**: linger do
+      `juca` já estava ativo e `lxc-autostart.service` (usuário) enabled,
+      mas **sem `Delegate=yes`** o systemd de dentro falhava no
+      `/init.scope` — era por isso que precisava logar e subir na mão.
+      Criado drop-in `~/.config/systemd/user/lxc-autostart.service.d/delegate.conf`
+      (`Delegate=yes`, `TimeoutStopSec=120`) + `daemon-reload`;
+      `podman-restart.service` enabled dentro da `player`.
+- [x] ⚠️ **Incidente `lxc-net`**: o restart da ponte durante a criação
+      derrubou `almadocker`/`emulatorjs` (monitores viraram root;
+      containers internos do `almadocker` caíram). Recuperado: stop como
+      root (`-P ~/.local/share/lxc`) + start como `juca` via scope
+      delegado — as três LXC voltaram `RUNNING`/unprivileged e os
+      containers internos do `almadocker` (samba, attic(-db),
+      diskover(-es)) religaram. **Não reiniciar `lxc-net` sem planejar
+      a religada das LXC do usuário.**
+- [ ] M4A nativo ponta a ponta: **inconclusivo por peer** — o único
+      candidato só-M4A dos álbuns varridos (`Metallica – Master of
+      Puppets`, peer `kringelorde`, 257 kbps) não aceita enqueue
+      (timeout 5s do slskd, 2 tentativas; tasks canceladas, sem
+      resíduos). Caminho M4A→Opus já validado no hook (sintético) e
+      fallback MP3 validado nativo 15/15; repetir quando houver peer M4A.
 
 ## 8. Acesso e segredos (regras, nunca valores aqui)
 

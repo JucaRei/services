@@ -1,60 +1,96 @@
-# `Navidrome` — streaming da library (LXC Alma no Transpeed, a instalar)
+# `Navidrome` — streaming da library (LXC `player` no Transpeed)
 
 Servidor de música (Subsonic/OpenSubsonic) que lê a **mesma library** que o
 DroppedNeedle popula (`/mnt/transpeed1/Music/library` via CIFS na LXC 230;
 no host Transpeed essa árvore é `/mnt/hd1/Music/`).
 
-> **Estado (2026-12-22): a instalar.** O alvo decidido é uma **LXC AlmaLinux
-> no Transpeed** (`10.10.10.66`, host Armbian ARM64, 4 cores/3,8 GiB — ainda
-> sem `lxc`/`incus`/`podman` instalados e sem listener em `:4533`). Não é a
-> LXC 230 do `slskd`/DroppedNeedle. Ver [`../NOTES.md`](../NOTES.md) §7.
+> **Estado (2026-12-22): instalado e validado.** LXC **`player`**
+> (unprivileged, AlmaLinux 9.9) no Transpeed `10.10.10.66`, Navidrome via
+> Podman **rootful dentro da LXC** (padrão do `almadocker`), HTTP 200 em
+> `http://10.10.10.66:4533/ping` (DNAT no host). Scan inicial importou as
+> **43 faixas** da library. Falta só o usuário criar o admin na UI no
+> primeiro acesso.
 
 ## Topologia
 
 ```text
 Transpeed (10.10.10.66, Armbian ARM64)
-└─ LXC AlmaLinux (a criar)
-   └─ navidrome (podman rootless, host net) :4533
-      ├─ ./data       → /data   (banco/estado local do Navidrome)
-      └─ /mnt/hd1/Music/library (bind do host, ro) → /music
+├─ lxcbr0 (NAT) ── DNAT :4533 -> 10.0.3.179:4533 (unit lxc-player-nat)
+└─ LXC player (unprivileged, Alma 9.9)
+   └─ navidrome (podman rootful na LXC, host net da LXC) :4533
+      ├─ /opt/navidrome/data -> /data
+      └─ bind ro /mnt/hd1/Music/library -> /music
 ```
 
-| Caminho no host Transpeed | Caminho na LXC | Uso |
+| Caminho no host Transpeed | Caminho na LXC `player` | Uso |
 | --- | --- | --- |
-| `/mnt/hd1/Music/library` | mesmo path, montado na LXC | Áudio importado pelo DroppedNeedle (`.opus` etc.), somente leitura. |
-| `~/workspace/lab/services/music/navidrome/data` (dentro da LXC, path a definir no deploy) | `/data` | Banco do Navidrome (local, nunca na library). |
+| `/mnt/hd1/Music/library` | mesmo path (bind `ro` na config LXC) | Áudio importado pelo DroppedNeedle (`.opus` etc.). |
+| `~/.local/share/lxc/player/rootfs/opt/navidrome/data` | `/opt/navidrome/data` → `/data` | Banco do Navidrome (local, nunca na library). |
 
-## Instalação na LXC Alma (passos)
+## LXC `player` — criação e otimizações (unprivileged)
 
-1. **Criar a LXC Alma (ARM64)** no Transpeed e entrar nela
-   (`systemd` presente — diferente da LXC 230, que é Alpine/OpenRC).
-2. **Podman rootless** na LXC: instalar `podman podman-compose` (via `dnf`),
-   habilitar linger p/ o serviço do usuário se for usar `podman-restart`
-   (`loginctl enable-linger <user>`), ou quadlet/systemd user service.
-   Manter `network_mode: host` + `userns_mode: keep-id` +
-   `x-podman: {in_pod: false}` como nos outros serviços da stack
-   (evita pod/pasta do rootless em LXC).
-3. **Bind da library**: montar `/mnt/hd1/Music/library` do host dentro da
-   LXC no **mesmo path** (`MUSIC_LIBRARY_PATH`), somente leitura.
-4. **Deploy**:
-   ```sh
-   cd ~/workspace/lab/services/music/navidrome   # path dentro da LXC
-   cp -n .env.example .env   # TZ + MUSIC_LIBRARY_PATH=/mnt/hd1/Music/library
-   mkdir -p data
-   podman-compose up -d
-   curl -s http://127.0.0.1:4533/ping
-   ```
-5. **Primeiro acesso**: criar o admin na UI (`http://10.10.10.66:4533`, ou
-   IP/porta que a LXC publicar) e disparar o scan
-   (`ND_SCANSCHEDULE=1h` roda depois; o scan inicial é pelo botão/endpoint).
+Criada como usuário `juca` (idmap `0→100000:65536`), config clonada do
+`almadocker` + limites. Pontos que importam (detalhe no `../NOTES.md` §7):
 
-## Notas Alma/SELinux
+- **Distro AlmaLinux 9** (não Ubuntu): Ubuntu 26.04/24.04 e Debian 12 novos
+  **não sobem** unprivileged neste kernel (`systemd` morre no `/init.scope`,
+  antes do journal). Alma 9.9 (systemd 252) sobe — é o padrão da casa
+  (`almadocker`).
+- **Start precisa de delegação**: de sessão SSH comum, `lxc-start` falha;
+  usar `systemd-run --user --scope -p Delegate=yes --collect lxc-start -n player`
+  (ou o autostart do boot, abaixo).
+- Limites: `memory.max=1.5GiB`, `memory.high=1.125GiB`, `memory.swap.max=1GiB`,
+  `cpu.weight=500`, `pids.max=2048`; **sem** `io.weight` (controller ausente
+  neste kernel — derruba o start).
+- Rede: macvlan **não suportado** pelo driver → veth/lxcbr0 com IP fixo por
+  lease (`dhcp-host` em `/etc/lxc/dnsmasq.conf`, hwaddr fixo na config).
+  **Não reiniciar `lxc-net` sem necessidade**: derruba a ponte e as LXC
+  (foi o que aconteceu na criação; `almadocker`/`emulatorjs` voltaram via
+  autostart, mas os containers internos do `almadocker` precisaram de
+  religada manual).
+- Rootfs/imagens **não** vão para `/mnt/hd1` (exFAT): ficam no eMMC do host
+  (`~/.local/share/lxc/player/rootfs`).
 
-- Alma tem **SELinux enforcing**: o bind local `./data:/data:Z` usa `:Z`
-  (relabel p/ container). Se o bind da library (vindo do host) falhar por
-  label, usar `:ro,z` ou `:ro,Z` conforme o erro — testar e registrar aqui.
-  Nunca aplicar `:Z` sobre a library inteira sem necessidade: ela é escrita
-  pelo DroppedNeedle via Samba a partir da LXC 230.
+## Autostart no boot (sem precisar logar)
+
+Host Transpeed (Armbian/systemd):
+
+- `loginctl enable-linger juca` → **já habilitado**;
+- `~/.config/systemd/user/lxc-autostart.service` (enabled, `WantedBy=default.target`)
+  + drop-in **`Delegate=yes`** em
+  `lxc-autostart.service.d/delegate.conf` (sem ele o systemd de dentro das
+  LXC falha no `/init.scope` e nada sobe sozinho);
+- cada LXC com `lxc.start.auto=1` na config (`almadocker`, `emulatorjs`, `player`);
+- dentro da `player`: `podman-restart.service` enabled (religa o Navidrome);
+- no host: unit **`lxc-player-nat.service`** (cópia versionada em
+  `host/lxc-player-nat.service`) reaplica o DNAT do `:4533` a cada boot.
+
+## Deploy do Navidrome na `player`
+
+```sh
+# dentro da LXC player, como root (padrão almadocker: podman rootful na LXC)
+dnf install -y podman fuse-overlayfs slirp4netns epel-release podman-compose
+mkdir -p /opt/navidrome/data
+# docker-compose.yaml e .env em /opt/navidrome (ver repo), library já bindada ro
+cd /opt/navidrome && podman-compose up -d
+systemctl enable podman-restart.service
+curl -s http://127.0.0.1:4533/ping
+```
+
+Compose usado na `player` (rootful, host-net **da LXC**): imagem oficial
+`deluan/navidrome:latest`, `ND_PORT=4533`, `ND_MUSICFOLDER=/music` (bind ro
+da library), `ND_DATAFOLDER=/data`, `ND_SCANSCHEDULE=1h`,
+`ND_ENABLETRANSCODINGCONFIG=true`.
+
+> O `docker-compose.yaml` deste diretório é a variante rootless/`keep-id`
+> (padrão LXC 230). Na `player` o Podman é rootful dentro da LXC
+> unprivileged — mesma imagem/env/volumes, sem `userns_mode`.
+
+## Notas
+
+- Bind da library é **somente-leitura** e o host usa exFAT (`/mnt/hd1`): o
+  Navidrome só lê/etiqueta no banco dele; escrita na library continua
+  sendo só do DroppedNeedle (via CIFS na LXC 230).
 - `ND_ENABLETRANSCODINGCONFIG=true`: transcode Opus→MP3/AAC é pela UI;
   a imagem oficial já traz `ffmpeg`.
 - Healthcheck do compose usa `wget` — confirmar que a imagem
