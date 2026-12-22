@@ -1,0 +1,11 @@
+[Unit]
+Description=Atualizacao incremental das impressoes sonicas (sonic-bridge)
+After=sonic-bridge.service
+
+[Service]
+Type=oneshot
+User=juca
+WorkingDirectory=/home/juca/sonic-bridge
+ExecStart=/usr/bin/python3 /home/juca/sonic-bridge/sonic_analyze.py analyze --root /mnt/hd1/Music/library --db /home/juca/sonic-bridge/fingerprints.db
+MemoryMax=512M
+NoNewPrivileges=yes

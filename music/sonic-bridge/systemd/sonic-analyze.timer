@@ -1,0 +1,11 @@
+[Unit]
+Description=Reanalisar a library a cada 6h (incremental)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=5min
+Unit=sonic-analyze.service
+
+[Install]
+WantedBy=timers.target

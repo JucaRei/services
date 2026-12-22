@@ -421,6 +421,30 @@ por timeout de TLS.
     (exFAT) p/ rootfs/imagens de container.
   - Usuário `juca` criado dentro (senha definida pelo usuário, **não**
     registrada em doc algum) + chave SSH `nitro.pub` instalada.
+- [x] **Sound analysis builtin do DN ligada** (2026-12-22): o pedido era
+      Ubuntu/AudioMuse, mas o DN já traz MusicNN embutido (200 medidas/
+      faixa, `GET /library/tracks/{id}/similar` + similaridade no
+      Subsonic/`sonicSimilarity`). Estava **off**; ligada via
+      `PUT /api/v3/settings/library/sound-analysis`
+      (`sound_analysis_enabled=true`). Estado: `running`, ETA inicial
+      ~572s recalculado p/ ~7404s (**~2h** p/ 54 faixas no Celeron da
+      LXC 230; container a ~119% CPU) — roda em background sem travar o
+      serviço. `/similar` responde 404 enquanto a faixa não é analisada.
+- [x] **sonic-bridge (lite) como serviço nativo na `player`** (2026-12-22):
+      `music/sonic-bridge/` (script + units systemd versionadas em
+      `music/sonic-bridge/systemd/`). Análise librosa (excerto 90s,
+      chroma STFT, commit incremental) das **54 faixas** em ~15 min na
+      `player` (primeira versão inteira/CQT foi morta por lenta demais
+      no ARM). Serviço `sonic-bridge.service` (User=juca, porta 8099,
+      `ExecStartPre` de análise incremental) + timer de 6h
+      (`sonic-analyze.timer`), ambos enabled. API:
+      `/health` (54), `/similar?track=Scientist` → mesmo álbum +
+      *Fire and Ice* cross-artist. Playlist `.m3u` gerada em
+      `library/Playlists/similar-the-scientist.m3u` e **auto-importada
+      pelo Navidrome** (10 faixas). Porta 8099 publicada via DNAT
+      (unit do host atualizada). Papel agora: ponte p/ o lado Navidrome
+      (playlists); similaridade em tempo real p/ clientes fica com o
+      builtin do DN. Sem Docker (nativo, como pedido), ~340MB RSS no pico.
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

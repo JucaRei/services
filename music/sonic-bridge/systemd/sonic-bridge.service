@@ -1,0 +1,18 @@
+[Unit]
+Description=Sonic Bridge (lite) - similar songs API e analise sonora
+After=network.target
+
+[Service]
+Type=simple
+User=juca
+WorkingDirectory=/home/juca/sonic-bridge
+ExecStartPre=/usr/bin/python3 /home/juca/sonic-bridge/sonic_analyze.py analyze --root /mnt/hd1/Music/library --db /home/juca/sonic-bridge/fingerprints.db
+ExecStart=/usr/bin/python3 /home/juca/sonic-bridge/sonic_analyze.py serve --db /home/juca/sonic-bridge/fingerprints.db --host 0.0.0.0 --port 8099
+Restart=on-failure
+RestartSec=5
+# Complemento do librosa em faixa de memoria pequena (1 arquivo por vez)
+MemoryMax=512M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

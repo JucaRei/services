@@ -8,6 +8,8 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh -c "/usr/sbin/iptables -t nat -C PREROUTING -i end0 -p tcp --dport 4533 -j DNAT --to-destination 10.0.3.179:4533 2>/dev/null || /usr/sbin/iptables -t nat -A PREROUTING -i end0 -p tcp --dport 4533 -j DNAT --to-destination 10.0.3.179:4533"
 ExecStart=/bin/sh -c "/usr/sbin/iptables -C FORWARD -i end0 -o lxcbr0 -p tcp --dport 4533 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -A FORWARD -i end0 -o lxcbr0 -p tcp --dport 4533 -j ACCEPT"
+ExecStart=/bin/sh -c "/usr/sbin/iptables -t nat -C PREROUTING -i end0 -p tcp --dport 8099 -j DNAT --to-destination 10.0.3.179:8099 2>/dev/null || /usr/sbin/iptables -t nat -A PREROUTING -i end0 -p tcp --dport 8099 -j DNAT --to-destination 10.0.3.179:8099"
+ExecStart=/bin/sh -c "/usr/sbin/iptables -C FORWARD -i end0 -o lxcbr0 -p tcp --dport 8099 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -A FORWARD -i end0 -o lxcbr0 -p tcp --dport 8099 -j ACCEPT"
 ExecStop=/bin/sh -c "/usr/sbin/iptables -t nat -D PREROUTING -i end0 -p tcp --dport 4533 -j DNAT --to-destination 10.0.3.179:4533 2>/dev/null; /usr/sbin/iptables -D FORWARD -i end0 -o lxcbr0 -p tcp --dport 4533 -j ACCEPT 2>/dev/null; true"
 
 [Install]
