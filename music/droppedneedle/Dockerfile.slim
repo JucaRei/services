@@ -93,4 +93,22 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libmp3lame0 libopus0 tini tzdata \
-    && if [ "$PLUGIN_PYTHON" = "1" ]; then apt-get install -y --no-install-recommends
+    && if [ "$PLUGIN_PYTHON" = "1" ]; then apt-get install -y --no-install-recommends python3; fi \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r -g 1000 droppedneedle \
+    && useradd -r -u 1000 -g droppedneedle -d /nonexistent -s /sbin/nologin droppedneedle \
+    && mkdir -p /app/cache /app/config /app/plugins /app/imports \
+    && chown droppedneedle:droppedneedle /app/cache /app/config /app/plugins /app/imports
+
+COPY --from=ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --chmod=0755 entrypoint.sh /app/entrypoint.sh
+COPY --from=frontend /app/frontend/build /app/static
+COPY --from=builder /out/droppedneedle /usr/local/bin/droppedneedle
+COPY --from=builder /out/droppedneedle-tool /usr/local/bin/droppedneedle-tool
+
+EXPOSE 8688
+HEALTHCHECK --interval=30s --timeout=10s --start-period=600s --start-interval=5s --retries=3 \
+    CMD ["droppedneedle", "--health-check"]
+
+ENTRYPOINT ["tini", "--", "/app/entrypoint.sh"]
+CMD ["droppedneedle"]
