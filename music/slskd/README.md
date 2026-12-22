@@ -86,7 +86,7 @@ não interpola ambiente nessa parte do YAML. Ela não é versionada; o
 No LXC `10.10.10.230`:
 
 ```sh
-cd ~/workspace/lab/services/slskd
+cd ~/workspace/lab/services/music/slskd
 
 # 1. Criar .env e slskd.yml na primeira vez (ou ajustar os existentes)
 cp -n .env.example .env
@@ -107,7 +107,8 @@ chmod +x config/scripts/flac2opus.sh
 #     o pasta do Podman trava, por isso o compose usa network_mode: host)
 podman build --isolation chroot --network host \
   -t localhost/slskd-ffmpeg:latest -f Containerfile .
-podman unshare chown -R 1000:1000 ./config ./data
+# Com userns_mode: keep-id, config/ e data/ devem pertencer a juca:juca
+# (1000:1000 real do host); NÃO use `podman unshare chown -R` neles.
 podman-compose up -d
 podman logs --tail 25 slskd
 
@@ -190,6 +191,14 @@ mantidos.
 - **Hook não executa:** confira os logs do container e se o caminho
   `/app/config/scripts/flac2opus.sh` existe dentro do container
   (`podman exec slskd ls -l /app/config/scripts/`).
+- **DN recebe `401` do slskd (`slskd rejected the API key`) / busca
+  `sources_failed` com 0 candidatos:** a chave em
+  `web.authentication.api_keys.droppedneedle.key` do `slskd.yml` real não é
+  a cadastrada no DN. Ao migrar de pasta, copiar o `slskd.yml` **real** da
+  instalação antiga (o `slskd.yml` novo da pasta `music/` nasce com o
+  placeholder `change-me-…`, que o DN não aceita). Conferir sem expor a
+  chave: prefixo (4 chars) + tamanho nos dois lados; o log do slskd mostra
+  `Unknown API key beginning with: XXXX` da chave que o DN apresentou.
 - **Falha de escrita no CIFS:** confirme o dono `101000:101000` no Proxmox e
   o mapeamento de UID do LXC/Podman rootless; não use `:Z` nesses binds.
 - **Porta Soulseek:** a `50300` é a porta de escuta; garanta que o DNAT na OCI

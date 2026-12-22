@@ -1,0 +1,525 @@
+# Notas do fluxo de música — `slskd` → Opus → `DroppedNeedle`
+
+> Documento de handoff. Relata **o que foi feito, o estado atual verificado,
+> como reproduzir/continuar** e traz **prompts prontos para copiar** para outra
+> sessão, outro agente e outro harness (desktop, web, CLI).
+> Última verificação: **2026-12-22** (host + LXC `10.10.10.230`).
+> Para o passo a passo operacional de cada serviço, ver
+> [`slskd/README.md`](slskd/README.md) e
+> [`droppedneedle/README.md`](droppedneedle/README.md).
+
+---
+
+## 1. Objetivo (o pedido original)
+
+1. Adaptar o fluxo do `DroppedNeedle` para aceitar **`.opus`** na importação
+   automática a partir do `slskd`, mantendo **Opus 128k VBR** — **sem**
+   conversão posterior para `.m4a`.
+2. Converter **in-place** os 112 arquivos FLAC de
+   `/mnt/transpeed1/Music/share-temp` para `.opus` 128k VBR (apagar cada
+   `.flac` só após validar o `.opus`). Os `.m4a`/`.mp3` existentes ficam como
+   estão („depois vou baixar uma versão melhor").
+3. Deixar tudo documentado e reproduzível neste repositório.
+
+## 2. Arquitetura resultante
+
+```text
+Soulseek ──► slskd (LXC 10.10.10.230, :5030/:5031/:50300)
+                │  baixa FLAC em /app/downloads  (= /mnt/transpeed1/Music/downloads)
+                │  hook DownloadDirectoryComplete: flac2opus.sh
+                ▼  converte NO MESMO diretório → .opus 128k VBR (valida, mv atômico)
+            DroppedNeedle (:8688)  [patch Opus]
+                │  localiza .flac remoto → .opus local, ignora tamanho anunciado,
+                │  julga Opus 128k VBR na faixa mp3_320 da receita, importa/tagueia
+                ▼
+            /data/library (= /mnt/transpeed1/Music/library) ──► Navidrome/Jellyfin
+            /app/share-temp compartilhado pelo slskd (uploads) — 112 .opus convertidos
+```
+
+- `slskd` imagem Alpine própria `localhost/slskd-ffmpeg:latest` (binário
+  `linux-musl` oficial + `ffmpeg`/`ffprobe`/`jq`), `network_mode: host`,
+  `SLSKD_CONFIG=/app/config/slskd.yml`, **sem** interpolação `${VAR}` no YAML:
+  credenciais só no `.env`; chave de API do DroppedNeedle só no YAML real
+  (não versionado). Schema atual: `integrations` + `transfers.upload`.
+- `DroppedNeedle` no LXC: **imagem local**
+  `localhost/droppedneedle:3.5.0-opus` (upstream `v3.5.0` + patch, ver §4),
+  `network_mode: host`, `userns_mode: keep-id`, `x-podman: {in_pod: false}`.
+- Mídia só em `/mnt/transpeed1/Music` (CIFS, **sem** `:Z`). SQLite/cache do DN
+  **só** nos diretórios locais (`config/`, `cache/`, `plugins/`, `imports/`
+  com `:Z`) dentro do rootfs da LXC — nunca no CIFS.
+- Um bind CIFS único no DN: `${MUSIC_BASE_PATH}:/data`.
+  `SLSKD_DOWNLOADS_PATH=/data/downloads`.
+- Política DN vigente (na época do deploy): `quality_min=mp3_320`,
+  `quality_max=lossless`, `quality_cutoff=lossless`,
+  `upgrade_allowed=false`, `max_concurrent_downloads=3`, receita
+  `[{flac,hi_res},{mp3,320_plus,min 320}]`. **Não conferir sem revalidar via API.**
+
+## 3. O que foi feito (linha do tempo)
+
+### 3.1 Baseline (antes do patch)
+
+- `slskd 0.26.2.0` saudável na LXC 230 (login `juca800`, `/health` 200),
+  compartilhando **apenas** `/app/share-temp`; API key DN com
+  `role: readwrite`, `cidr: 127.0.0.1/32,::1/128`, URL `http://127.0.0.1:5030`.
+- `DroppedNeedle` upstream `docker.io/droppedneedle/droppedneedle:latest`
+  (v3.4.0) saudável em `:8688`; biblioteca `/data/library` com política
+  `automatic`; admin criado (credenciais só na LXC, ver §8).
+- O DN upstream **já** reconhece `.opus`, lê/grava tags VorbisComments/Opus e
+  tem `OutFormat::Opus` — mas a importação via `slskd` quebrava em 4 pontos:
+  localização por nome/tamanho, `SizesMatch`, evidência por pastas remotas e
+  receita/tier de qualidade (só FLAC/MP3).
+
+### 3.2 Patch Opus no DroppedNeedle (`droppedneedle/patches/opus-import.patch`, 989 linhas)
+
+Aplicado sobre o upstream `v3.5.0` (commit `0ad5da8` na época; a tag `v3.5.0`
+atual é `e54e8b8` — o patch aplica limpo nas duas, conferido com
+`git apply --check`):
+
+| Arquivo | Mudança |
+| --- | --- |
+| `server/acquire/src/slskd/locate.rs` | Nome remoto `.flac` resolve para o `.opus` local; temporários ocultos do hook ignorados em todas as fases (direta, peer, normalizada, fuzzy, remoção, parcial); tamanho anunciado do FLAC remoto dispensado p/ convertidos (inclusive `locate_file_exact`); teste novo `locate_converts_flac_names_to_opus_and_ignores_advertised_size` + teste do helper (case-insensitive, não-ASCII sem panic por fronteira de caractere). Testes antigos renomeados `.flac`→`.mp3` p/ não virarem teste de conversão acidental. |
+| `server/acquire/src/sources.rs` | `locate_files` reporta `size: None` p/ convertidos (logo `SizesMatch` não compara FLAC remoto × Opus local); `discard_records` remove o `.opus` com `expected_size=None`. O caminho `get_file_path_exact` de verificação de progresso já aceita o convertido via locator. |
+| `server/acquire/src/landing/specs.rs` | `remote_folders()`: arquivo local `.opus` casa com nome remoto `.flac` (atenção: `fold()` remove o ponto — comparar `opus`/`flac` sem ponto). Teste embutido em `landing_evidence_words`. |
+| `server/acquire/src/landing/quality.rs` | **Sem** criar `RecipeFormat::Opus`: Opus é julgado pelas entradas MP3 equivalentes. `>=112 kbps → mp3_320`, `>=80 → mp3_256`, `>=48 → mp3_192`, senão `low` (`opus_tier`/`opus_equivalent_mp3_kbps`); `names_format`/`recipe_fit` tratam `opus` como MP3. `QualityAllowed`/`UpgradeFloor` usam o mesmo `tier_for`. |
+| `server/catalog/src/local/services.rs` | Mesmo mapeamento codec-aware no `tier_for` do catálogo (upgrade/held-tier). |
+
+Validação empírica do limiar: um `.opus` 128k VBR real de `share-temp`
+(`01 - RANK 1 - Airwave (Radio Vocal Edit).opus`, `ffprobe` formato
+`125614 bps`) lido pelo código do DN retornou
+`HeaderInfo{ bitrate_kbps: Some(125), duration: 179.8s, 48kHz, 2ch }` —
+**125 ≥ 112**, logo cai na faixa `mp3_320` e satisfaz
+`quality_min=mp3_320` + a entrada MP3 da receita. (Tanto `lofty`
+`audio_bitrate()` quanto o stream Opus calculam pela duração/tamanho; o
+valor real medido foi o que importou.)
+
+Testes rodados (container Debian com `cmake`+build-essential, Rust 1.100.0,
+`--release --offline`, como **usuário não-root** — rodar como root no
+container mascara 2 testes de permissão `chmod 000`):
+
+```sh
+cargo test --release --offline -p droppedneedle-acquire --lib
+#   → 138 passed (inclui locate_converts_..., quality, landing_evidence_words)
+cargo test --release --offline -p droppedneedle-catalog --lib tiers_follow_the_acquisition_bands
+#   → ok
+cargo fmt --all -- --check   # limpo após cargo fmt
+```
+
+### 3.3 Hook `slskd/config/scripts/flac2opus.sh` (reescrito)
+
+- Evento `DownloadDirectoryComplete`; lê `localDirectoryName` de
+  `SLSKD_SCRIPT_DATA` via `jq`; valida prefixo `/app/downloads` **e**
+  `realpath` (`pwd -P`) contra `..`/symlinks; sai limpo fora disso.
+- Por `.flac` (ignora ocultos): se já houver `.opus` final válido, remove só
+  o `.flac` residual. Senão: renomeia o FLAC p/ oculto
+  `.{name}.flac2opus.$$.tmp` (o DN ignora ocultos — sem corrida
+  hook×landing), converte p/ oculto `.{stem}.opus.tmp.$$.opus`
+  (`ffmpeg -c:a libopus -b:a 128k -vbr on -compression_level 10
+  -map_metadata 0`, bitrate via `OPUS_BITRATE`), valida com `ffprobe`
+  (`codec_name=opus`, duração > 0, não-vazio), `mv` atômico p/ `.opus` no
+  **mesmo diretório**, e só então apaga o FLAC oculto. Falha/sinal → restaura
+  o FLAC original, descarta o temporário. Limpa dirs vazios (sem tocar
+  `/app/downloads`).
+- **Não** escreve em `library`: `.opus` fica em `downloads` p/ o DN importar.
+- Testado na LXC com FLAC sintético: `tom.flac → tom.opus` válido e FLAC
+  removido; `bad.flac` (texto) restaurado intacto; path com `..` ignorado;
+  `sh -n` OK. O YAML chama via `/bin/sh`, mas o arquivo deve ficar `chmod +x`.
+
+### 3.4 Conversão dos 112 FLACs de `share-temp` — CONCLUÍDA
+
+Script temporário dentro do container `slskd` (mesma receita do hook,
+`find -maxdepth 1`, validação `ffprobe` por arquivo antes de apagar):
+
+```text
+DONE … total=112 ok=112 skipped=0 failed=0
+VALIDATION_BAD=0   (revalidação posterior: codec opus + duração + bit_rate > 0 nos 112)
+```
+
+Estado verificado em 2026-12-22: `share-temp` = **112 `.opus`**, **0 `.flac`**,
+41 `.m4a`, 2 `.mp3`, `playlist.m3u` (156 arquivos, ~593 MB).
+⚠️ O inventário inicial contava **42 `.m4a`**; hoje são 41. Nenhuma remoção de
+`.m4a` foi feita por este fluxo — divergência de 1 arquivo registrada, não
+investigada (provavelmente contagem/arquivo prévio). Não afirmar "42
+preservados" sem reconferir.
+
+### 3.5 Reorganização do repo e build slim (sessão seguinte)
+
+- Tudo que era `slskd/` e `droppedneedle/` na raiz do repo `services` foi
+  movido para **`music/slskd/`**, **`music/droppedneedle/`** (+ novo
+  `music/navidrome/` p/ o Transpeed). Commits `bf5bc95` (feat Opus) …
+  `6a78a96`, push p/ `origin/main` (`JucaRei/services`) — conferir com
+  `git log --oneline -8` em vez de confiar nesta nota.
+- Criados `music/droppedneedle/Dockerfile.slim` (multi-stage enxuto: sem
+  `cargo-chef`/`cargo-about`/notices, `PLUGIN_PYTHON=0`, ffmpeg sem docs,
+  `strip`, `NODE_OPTIONS=--max-old-space-size=4096` (era 1536 —
+  **insuficiente**: o `vite build` estoura o heap de 1536 MB com
+  `heap out of memory` até no host; exige >1,5 GB, confirmado em
+  2026-12-22, `BUILD_EXIT=134`),
+  `RUSTFLAGS="-C codegen-units=1"`, `CARGO_INCREMENTAL=0`) e `build.sh`
+  (shallow fetch da tag `v3.5.0` + `git apply` do patch + build limitando
+  CPU/RAM, parando o `slskd` durante o build, swap temporário opcional).
+- **Problema:** as tentativas de build **na LXC** (1 vCPU Celeron N4000,
+  ~5,6 GiB RAM na época — originalmente 1 GiB!) travaram/morreram no stage de
+  frontend (`pnpm run build`). Evidência: 4 imagens dangling de ~572 MB
+  (topo = camada `ENV NODE_OPTIONS`) em `podman images` da LXC, nenhuma
+  `localhost/droppedneedle:3.5.0-opus` concluída por aquele caminho.
+- **Incidente:** o clone/build do host vivia em `/tmp/opencode` (tmpfs) e foi
+  **apagado num reboot/limpeza** — perderam-se o clone, o cache Rust e o
+  log/imagem do build full (`Dockerfile` upstream) iniciado no host.
+  Lição: build durável fora de `/tmp` (ver §5).
+- Na retomada (2026-12-22): `slskd` foi encontrado **parado** (o `build.sh`
+  para o `slskd` e builds interrompidos não o religaram) → religado e com
+  `/health` 200; hook revalidado com FLAC sintético; dados de runtime do DN
+  migrados da pasta antiga p/ `music/droppedneedle/` (com backup, §6);
+  cron de healthcheck corrigido p/ incluir o DN; autostart OpenRC instalado;
+  build slim reiniciado **no host** (8 cores / 15 GiB) p/ `podman save/load`
+  na LXC (ver §5 e o desfecho no `git log`/README do DN).
+
+## 4. Arquivos importantes (mapa rápido)
+
+| Caminho | O que é |
+| --- | --- |
+| `music/slskd/config/scripts/flac2opus.sh` | Hook FLAC→Opus (o coração do fluxo). |
+| `music/slskd/config/slskd.yml.example` | Modelo versionado; o real vive **só na LXC** (segredos). |
+| `music/slskd/Containerfile` | Imagem do `slskd` (musl oficial + ffmpeg/jq). |
+| `music/droppedneedle/patches/opus-import.patch` | Patch DN (989 linhas, 5 arquivos — ver §3.2). |
+| `music/droppedneedle/Dockerfile.slim` | Build enxuto (preferido hoje). O `Dockerfile` upstream completo também funciona, é só mais lento. |
+| `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
+| `music/droppedneedle/docker-compose.yaml` | DN rootless, host net, `keep-id`, imagem `localhost/droppedneedle:3.5.0-opus`. |
+| `music/navidrome/docker-compose.yaml` | Navidrome no Transpeed (`10.10.10.66`), lê a library. |
+| `music/NOTES.md` | Este documento. |
+
+## 5. Como construir a imagem do DroppedNeedle (caminho recomendado)
+
+A LXC tem **1 vCPU** — compilar Rust/frontend lá é inviável na prática
+(tentativas empataram no frontend). **Compile no host (ou CI) e transporte:**
+
+```sh
+# HOST (desktop com podman; NÃO usar /tmp — tmpfs some no reboot)
+mkdir -p ~/dn-build && cd ~/dn-build
+rm -rf src && git init -q src && cd src
+git remote add origin https://github.com/DroppedNeedle/DroppedNeedle.git
+git fetch --depth 1 origin v3.5.0 && git checkout -q FETCH_HEAD
+git apply --check ~/workspace/lab/services/music/droppedneedle/patches/opus-import.patch
+git apply    ~/workspace/lab/services/music/droppedneedle/patches/opus-import.patch
+cp ~/workspace/lab/services/music/droppedneedle/Dockerfile.slim ./Dockerfile.slim
+
+podman build --isolation chroot --network host \
+  --build-arg CARGO_PROFILE=release --build-arg CARGO_BUILD_JOBS=4 \
+  --build-arg PLUGIN_PYTHON=0 \
+  -f Dockerfile.slim -t localhost/droppedneedle:3.5.0-opus .
+
+podman save -o ~/dn-build/droppedneedle-3.5.0-opus.tar localhost/droppedneedle:3.5.0-opus
+scp ~/dn-build/droppedneedle-3.5.0-opus.tar juca@10.10.10.230:/tmp/
+
+# LXC 10.10.10.230
+podman load -i /tmp/droppedneedle-3.5.0-opus.tar
+cd ~/workspace/lab/services/music/droppedneedle && podman-compose up -d
+curl -s http://127.0.0.1:8688/health
+```
+
+Notas: o build precisa de rede (`--network host`) p/ pnpm/crates/apt/rustup.
+Testes do patch antes de buildar (recomendado, container com cmake):
+
+```sh
+podman run --rm --network host -v "$PWD:/work" -w /work/server \
+  -e CARGO_HOME=/work/.cargo -e RUSTUP_HOME=/work/.rustup \
+  debian:bookworm-slim sh -c 'apt-get update -qq && apt-get install -y -qq cmake build-essential pkg-config ca-certificates \
+    && cargo test --release -p droppedneedle-acquire --lib \
+    && cargo test --release -p droppedneedle-catalog --lib tiers_follow_the_acquisition_bands'
+# Rode como usuário NÃO-root (ex.: --userns=keep-id --user 1000:1000):
+# como root, 2 testes de permissão (chmod 000) falham falsamente.
+```
+
+Fallback (só se não houver host): `music/droppedneedle/build.sh` na LXC —
+ele para o `slskd`, limita CPU a 80%, `CARGO_BUILD_JOBS=1`, frontend com
+`NODE_OPTIONS=4096` (o heap de 1536 MB quebra o `vite build` até no host —
+não volte para 1536). Historicamente **não concluiu**; se travar no frontend,
+volte ao caminho do host em vez de insistir. Se o Podman da LXC reclamar de
+cgroup v2 (`--cpu-period`/`--memory`), remova essas flags do `build.sh`
+mantendo `nice`/`ionice`/`CARGO_BUILD_JOBS=1`.
+
+## 6. Deploy / migração de runtime na LXC (feito em 2026-12-22)
+
+A pasta antiga `~/workspace/lab/services/droppedneedle/` (runtime real:
+`library.db` 3,4 MB, `metadata-cache.db` 10 MB, `config/data_enc.key`,
+`admin-credentials.txt`) é **pré-`music/`**. Subir o compose novo sem migrar
+cria um banco **vazio** (perde biblioteca, settings e admin). Migração segura
+(DN parado):
+
+```sh
+# na LXC, DN parado (podman ps sem droppedneedle)
+TS=$(date +%Y%m%d%H%M%S); mkdir -p ~/backups
+tar czf ~/backups/droppedneedle-pre-music-$TS.tar.gz -C ~/workspace/lab/services \
+  droppedneedle/cache droppedneedle/config droppedneedle/plugins \
+  droppedneedle/imports droppedneedle/.env droppedneedle/admin-credentials.txt \
+  droppedneedle/docker-compose.yaml
+SRC=~/workspace/lab/services/droppedneedle DST=~/workspace/lab/services/music/droppedneedle
+cp -a $SRC/.env $SRC/admin-credentials.txt $DST/
+cp -a $SRC/config/. $DST/config/; cp -a $SRC/cache/. $DST/cache/
+cp -a $SRC/plugins/. $DST/plugins/; cp -a $SRC/imports/. $DST/imports/
+md5sum $SRC/config/data_enc.key $DST/config/data_enc.key \
+       $SRC/cache/library.db     $DST/cache/library.db   # têm de bater
+```
+
+Backup gerado na migração: `~/backups/droppedneedle-pre-music-20261222015437.tar.gz`
+(10,2 MB, **fora** do repo). As pastas antigas `droppedneedle/` e `slskd/` na
+raiz de `~/workspace/lab/services` na LXC são **resíduo** — não apagar sem
+conferir (podem ser a única cópia de algo); `git status` lá as mostra como
+untracked de propósito.
+
+Operação (OpenRC, sem systemd): healthchecks rootless ficam `(starting)` até
+rodar. Já instalado:
+
+```cron
+# crontab do juca:  */2 * * * * podman healthcheck run slskd droppedneedle >/dev/null 2>&1
+```
+
+```sh
+# /etc/local.d/music-stack.start (sudo), rc-update add local default
+#!/bin/sh
+sleep 5
+su - juca -c '
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  cd /home/juca/workspace/lab/services/music/slskd && podman-compose up -d
+  cd /home/juca/workspace/lab/services/music/droppedneedle && podman-compose up -d'
+```
+
+E `eth0` da LXC com **`mtu 1380`** (WireGuard da OCI quebra handshake TLS com
+MTU 1500) — já está; conferir com `ip link show eth0` se clone/build falhar
+por timeout de TLS.
+
+## 7. Estado verificado em 2026-12-22 (não presumir — reconferir)
+
+- [x] `share-temp`: 112 `.opus` / 0 `.flac` / 41 `.m4a` / 2 `.mp3` /
+      `playlist.m3u`; 112 validados com `ffprobe`.
+- [x] Hook implantado na LXC (`music/slskd/config/scripts/flac2opus.sh`,
+      md5 `878a5a0c…`, `chmod +x` feito) e testado com FLAC sintético
+      (converte, restaura em falha, ignora traversal).
+- [x] `slskd` religado (`/health` 200 em `:5030`, Soulseek `juca800`).
+- [x] Runtime DN migrado p/ `music/droppedneedle/` com backup + md5 conferido.
+- [x] Cron healthcheck (slskd+droppedneedle) e autostart OpenRC instalados.
+- [x] Repo `services`: árvore limpa, `origin/main` com os commits do fluxo
+      (conferir `git log`).
+- [x] **Build da imagem slim no host + `podman save/load` + deploy do DN novo**
+      — concluído em 2026-12-22: `BUILD_EXIT=0` (imagem 241 MB, ID
+      `5144971565f1`), `podman load` na LXC, DN de `music/droppedneedle/`
+      saudável (`/health` 200, migrações até a v237 aplicadas, login bearer
+      OK, biblioteca `/data/library` automatic e política
+      `quality_min=mp3_320` conferidas via API). O `Dockerfile.slim` precisou
+      de `NODE_OPTIONS=4096` (1536 estoura o heap do `vite build`, até no host).
+- [x] **E2E DN→slskd→hook→landing — parcial, fluxo provado** (2026-12-22,
+      script `music/droppedneedle/e2e-opus.py`):
+  - Run 1: o peer `Vorchuchelo2` entregou 1/13 e reportou o resto como
+    falho (`Download reported as failed by remote client`); landing
+    `deferred/files_missing`. Task cancelada e resíduos removidos.
+  - Run 2 (peer com slot livre): download **13/13 FLAC completo** → hook
+    converteu → locator do patch procurou os `.opus`
+    (`basename="01. Cry Out for a Hero.opus"` nos logs) → landing importou
+    **3 faixas** p/ `library/Beast in Black/From Hell With Love (2019)/`
+    como `.opus` válidos (~123 kbps, sem tags — busca foi sem MBID).
+  - **Corrida hook×landing (pendente, ver abaixo):** a landing deferiu 2×
+    (`files_missing`, conversão ainda em curso no Celeron 1-core) mas na
+    3ª passada importou só os 3 `.opus` prontos → `partial/tracks_missing`
+    → DN blocklistou a fonte e fez failover p/ outro peer (20 arquivos,
+    cancelado por mim; resíduos em `downloads/` removidos à mão).
+    As 3 faixas importadas foram **mantidas** na library.
+- [ ] **Corrigir a corrida hook×landing p/ import completo (13/13):** a
+      landing não pode desistir enquanto houver conversão em curso.
+      Hipóteses: (a) passes pacientes esgotam rápido demais quando a landing
+      é „retomada" (`resuming an interrupted landing` em ~1s, `waited=1,2`);
+      (b) conversão sequencial de 13 FLACs no CIFS/Celeron demora mais que a
+      janela. Correção sugerida: landing/locator tratar temporários ocultos
+      (`.flac2opus.*.tmp`/`.opus.tmp.*`) na pasta do download como
+      „convertendo" → deferir sem gastar o budget paciente; e/ou aumentar
+      `MAX_LANDING_WAITS`. Depois: `cargo test`, rebuild no host (§5),
+      redeploy e repetir o E2E (`e2e-opus.py`) mirando 13/13 importados,
+      sem `tracks_missing`. Prompt pronto no Obsidian (§10 deste doc).
+- [ ] O `.m4a` „faltante" do inventário (42→41 em `share-temp`, §3.4) —
+      não investigado; nenhuma remoção foi feita por este fluxo.
+- [ ] Navidrome: compose existe em `music/navidrome/`; não faz parte deste
+      fluxo — validar separado no Transpeed.
+
+## 8. Acesso e segredos (regras, nunca valores aqui)
+
+| Item | Onde está | Regra |
+| --- | --- | --- |
+| Credenciais Soulseek + login web do `slskd` | `music/slskd/.env` (LXC) `SLSKD_SLSK_*`, `SLSKD_*` | Nunca no YAML (`slskd` não interpola `${VAR}` no YAML). |
+| API key DN↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.droppedneedle` (só LXC) | Bater com a cadastrada no DN; CIDR local. |
+| Admin DN | `music/droppedneedle/admin-credentials.txt` (só LXC, `600`) | Login API: `POST /api/v3/auth/login {username,password,transport:"bearer"}` → Bearer. **Não colar valores em prompt/commit/log.** |
+| Chave de criptografia DN | `music/droppedneedle/config/data_enc.key` (só LXC) | Sem ela o banco existente não abre as credenciais salvas. Backup obrigatoriamente junto. |
+| `.env` DN | `music/droppedneedle/.env` (só LXC) | `TZ`, `MUSIC_BASE_PATH`. |
+
+SSH: `juca@10.10.10.230` (sudo sem senha disponível p/ `juca`). Host de API:
+DN `http://10.10.10.230:8688`, slskd `http://10.10.10.230:5030`.
+
+## 9. Troubleshooting rápido
+
+- **DN/slskd caídos após build:** o `build.sh` para o `slskd` p/ liberar RAM
+  e só religa no `trap EXIT` — build morto = `slskd` parado. Religar:
+  `podman start slskd` (ou `podman-compose up -d` na pasta dele).
+- **Imagem DN não aparece na LXC:** dangling `<none>` de ~572 MB = builds
+  interrompidos no frontend. Não insistir na LXC: buildar no host (§5).
+- **TLS/timeout em clone/fetch na LXC:** conferir MTU 1380 da `eth0`.
+- **`podman build` travando / `pasta`:** usar sempre
+  `--isolation chroot --network host` e `network_mode: host` no compose.
+- **Hook não roda:** `podman exec slskd ls -l /app/config/scripts/`;
+  conferir `integrations` (plural) no YAML e `SLSKD_CONFIG`.
+- **Conversion não casa no locator:** nome remoto tem de terminar em
+  `.flac` (case-insensitive); temporários têm de estar **ocultos** (ponto).
+- **`cargo test` com 2 falhas de permissão:** rodou como root no container —
+  repetir como não-root (§5).
+
+---
+
+## 10. Prompts para continuar em outro agente / harness
+
+Copie **um** prompt por vez. Todos pressupõem acesso ao mesmo PC/LXC
+(ssh `juca@10.10.10.230`, podman no host). Em harness **web** (sem shell),
+cole o prompt pedindo que o agente liste os comandos e execute só com sua
+aprovação, ou rode você mesmo os blocos `§5/§6` — o prompt já está escrito
+para isso. **Nunca** cole segredos (senhas, `data_enc.key`, API keys) no prompt.
+
+### 10.1 Prompt inicial (primeiro contato — cole isto num agente novo)
+
+```text
+Você vai continuar um trabalho já feito no meu homelab. Leia PRIMEIRO, nesta
+ordem: services/music/NOTES.md (estado, decisões, troubleshooting), depois
+services/music/droppedneedle/README.md e services/music/slskd/README.md.
+Repositório: /media/juca/Data/workspace/MyRepos/services (branch main).
+Servidor: LXC 10.10.10.230, ssh juca@10.10.10.230, podman rootless, Alpine/OpenRC.
+Objetivo do fluxo: slskd baixa FLAC -> hook flac2opus.sh converte in-place
+para Opus 128k VBR em downloads -> DroppedNeedle (imagem local
+localhost/droppedneedle:3.5.0-opus = upstream v3.5.0 +
+music/droppedneedle/patches/opus-import.patch) importa o .opus para library,
+sem converter para .m4a. 112 FLACs de share-temp já foram convertidos.
+Regras: mídia em /mnt/transpeed1/Music sem :Z; SQLite/cache do DN só nas
+pastas locais; segredos só na LXC (nunca me peça para colar senhas/chaves);
+builds --isolation chroot --network host; não compilar Rust na LXC (1 vCPU),
+compilar no host e podman save/load. Quando terminar qualquer etapa, rode
+verificação real (curl /health, ffprobe, md5, podman ps) e me diga o
+resultado com evidência. Ao concluir qualquer etapa, atualize
+services/music/NOTES.md (§7) E a nota do Obsidian
+Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md (nos dois caminhos:
+/media/juca/Data/Notas/Obsidian/ e ~/gdrive/workspace/Obsidian/), incluindo
+sempre um prompt atualizado de continuação. Comece verificando o estado atual (não presuma o
+do NOTES.md): podman ps/images na LXC, curl :5030/health e :8688/health,
+git log/status do repo, e contagem de .opus/.flac em share-temp.
+```
+
+### 10.2 Prompt "verifique e termine o deploy"
+
+```text
+Continuando o fluxo Opus do services/music/NOTES.md §5/§6/§7: verifique se a
+imagem localhost/droppedneedle:3.5.0-opus existe na LXC 10.10.10.230
+(podman images). Se não existir, compile no HOST seguindo o §5 (clone em
+~/dn-build, NUNCA em /tmp; git apply do patch; Dockerfile.slim;
+CARGO_BUILD_JOBS=4), faça podman save, scp, podman load na LXC, suba com
+podman-compose up -d em music/droppedneedle e valide: curl :8688/health,
+podman ps healthy, login bearer via API com as credenciais de
+admin-credentials.txt (sem imprimir a senha) e GET das settings de
+biblioteca/download-client. Se já existir, só valide o deploy e reporte.
+Não recrie banco novo: o runtime real está em music/droppedneedle/{cache,config}
+(migrado com backup em ~/backups/ na LXC) — confira antes de subir.
+```
+
+### 10.3 Prompt de teste E2E (o pendente do §7)
+
+```text
+Faça o teste E2E real do fluxo Opus (NOTES.md §7/§8.3), de preferência com o
+script pronto music/droppedneedle/e2e-opus.py (python3 stdlib; lê as
+credenciais via ssh sem imprimi-las, busca um álbum FLAC curto no Soulseek,
+faz pick e acompanha a task). Manualmente o equivalente é:
+autentique no DroppedNeedle (:8688, credenciais em
+music/droppedneedle/admin-credentials.txt, transport bearer — não imprima a
+senha). Escolha UM álbum curto com fonte FLAC no Soulseek: POST
+/api/v3/downloads/search/album {artist_name, album_title} (ou
+POST /api/v3/requests/albums com release-group MBID), acompanhe o job,
+faça pick do melhor candidato FLAC (POST .../search/{job_id}/pick), e
+acompanhe a task em /api/v3/downloads/tasks até terminal. Evidências
+obrigatórias: .flac baixado em /mnt/transpeed1/Music/downloads, hook gerou
+.opus válido no mesmo diretório (ffprobe codec=opus), nenhum .flac/oculto
+residual, arquivo importado/tagueado em /mnt/transpeed1/Music/library e
+task concluída sem SizeMismatch/FormatNotListed. Se o download falhar por
+fila de peer, tente outro candidato/álbum curto (máx. 2 tentativas) e
+reporte exatamente onde travou. Atualize o §7 do NOTES.md com o resultado.
+```
+
+### 10.4 Prompt "só diagnóstico" (qualquer harness, inclusive web)
+
+```text
+Diagnóstico rápido, sem alterar nada: leia services/music/NOTES.md §7 e me
+diga o estado atual com evidência de: (1) podman ps e health :5030/:8688 na
+LXC 10.10.10.230; (2) imagens droppedneedle/slskd na LXC; (3) git log -5 e
+status do repo services; (4) contagem .opus/.flac/.m4a/.mp3 em
+/mnt/transpeed1/Music/share-temp e se library/downloads têm resíduos;
+(5) crontab do juca e /etc/local.d/music-stack.start existem?
+Liste divergências entre o real e o NOTES.md. Não reinicie, não apague,
+não suba containers.
+```
+
+### 10.5 Prompt para atualizar o patch numa versão nova do upstream
+
+```text
+Quero atualizar o patch Opus (services/music/droppedneedle/patches/
+opus-import.patch) para a nova versão do DroppedNeedle. Procedimento:
+clone o upstream em ~/dn-build (fora de /tmp) na tag/commit novo, tente
+git apply --check; se conflitar, adapte SOMENTE os 5 arquivos do patch
+(acquire/src/slskd/locate.rs, acquire/src/sources.rs,
+acquire/src/landing/specs.rs, acquire/src/landing/quality.rs,
+catalog/src/local/services.rs) preservando as decisões do NOTES.md §3.2
+(.flac remoto -> .opus local; size None p/ convertidos; Opus julgado como
+MP3 equivalente >=112kbps=mp3_320; sem RecipeFormat::Opus). Rode
+cargo fmt e os testes de acquire/catalog num container Debian com cmake
+como usuário não-root, gere o novo patch com git diff, substitua o arquivo
+no repo e atualize a versão nos READMEs. Não faça deploy sem minha
+aprovação.
+```
+
+### 10.6 Prompt "corrigir a corrida hook×landing" (pendência atual do §7)
+
+```text
+Corrija a corrida hook×landing do fluxo Opus (services/music/NOTES.md §7).
+Sintoma observado no E2E de 2026-12-22: download FLAC 13/13 completo, hook
+convertendo sequencialmente; a landing deferiu 2x com files_missing
+("resuming an interrupted landing", waited=1,2 em ~1s) mas na passada
+seguinte importou só os 3 .opus prontos -> partial/tracks_missing ->
+blocklist da fonte + failover. A correção deve fazer a landing esperar
+enquanto houver conversão em curso: trate temporários ocultos do hook
+(.{name}.flac2opus.$$.tmp e .{stem}.opus.tmp.$$.opus) nas pastas do
+download como "ainda convertendo" (defer sem esgotar o budget paciente
+MAX_LANDING_WAITS) e/ou aumente esse budget em tempo (wall-clock), sem
+quebrar os testes existentes de slskd/locate e landing. Depois rode
+cargo fmt + cargo test --release -p droppedneedle-acquire --lib (como
+não-root), regenere patches/opus-import.patch, rebuild a imagem no host
+(Dockerfile.slim, NODE_OPTIONS=4096), podman save/load na LXC 10.10.10.230,
+redeploy e repita music/droppedneedle/e2e-opus.py mirando 13/13 importados
+sem tracks_missing. Ao terminar, atualize NOTES.md §7 e a nota do Obsidian
+Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md com evidência e um novo
+prompt de continuação.
+
+```
+
+### 10.7 Prompt curto (mobile/web, sem shell)
+
+```text
+Estou sem terminal. Com base em services/music/NOTES.md (seção 10), gere
+para mim, em ordem, os comandos exatos (um bloco por máquina: host e
+LXC 10.10.10.230) para: (1) verificar saúde de slskd e DroppedNeedle,
+(2) buildar a imagem droppedneedle:3.5.0-opus no host e levá-la à LXC,
+(3) subir o compose e validar com curl. Inclua o comando de rollback
+(backup em ~/backups) e avise antes de qualquer passo destrutivo.
+```
+
+---
+
+## 11. Registro de decisões (resumo)
+
+- Opus **128k VBR in-place** (`libopus`, `compression_level 10`); `.opus`
+  fica em `downloads`; **sem** `.m4a` posterior, **sem** `RecipeFormat::Opus`.
+- Temporários **ocultos** + rename pré-conversão p/ eliminar corrida
+  hook×landing; `size: None` p/ convertidos em todo o caminho de import.
+- Build DN **no host** + `save/load` (LXC de 1 vCPU não concluiu o slim).
+- Runtime do DN **migrado** `droppedneedle/` → `music/droppedneedle/` com
+  backup tarball na LXC + md5; pastas antigas preservadas até confirmação.
+- Builds/clones fora de `/tmp` (tmpfs volátil) — lição do incidente §3.5.
+- Um bind CIFS único (`/data`), sem `:Z`; locais com `:Z`; MTU 1380 na LXC.

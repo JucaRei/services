@@ -57,29 +57,54 @@ Regras importantes:
 
 ## Deploy / operação no LXC
 
+> **Build recomendado no host, não na LXC.** A LXC tem 1 vCPU e as tentativas
+> de build direto nela (`build.sh` + `Dockerfile.slim`) travaram no stage de
+> frontend (`pnpm run build`) deixando imagens dangling — ver
+> [`../NOTES.md`](../NOTES.md) §3.5/§5. Compile no host/desktop e transporte a
+> imagem; use `build.sh` na LXC só como último recurso.
+> Estado completo, migração de runtime e prompts de handoff:
+> [`../NOTES.md`](../NOTES.md).
+
+```sh
+# HOST (onde há CPU/RAM; clone fora de /tmp, que é tmpfs volátil)
+mkdir -p ~/dn-build && cd ~/dn-build && rm -rf src && git init -q src && cd src
+git remote add origin https://github.com/DroppedNeedle/DroppedNeedle.git
+git fetch --depth 1 origin v3.5.0 && git checkout -q FETCH_HEAD
+git apply ~/workspace/lab/services/music/droppedneedle/patches/opus-import.patch
+cp ~/workspace/lab/services/music/droppedneedle/Dockerfile.slim ./Dockerfile.slim
+podman build --isolation chroot --network host \
+  --build-arg CARGO_PROFILE=release --build-arg CARGO_BUILD_JOBS=4 \
+  --build-arg PLUGIN_PYTHON=0 \
+  -f Dockerfile.slim -t localhost/droppedneedle:3.5.0-opus .
+podman save -o ~/dn-build/droppedneedle-3.5.0-opus.tar localhost/droppedneedle:3.5.0-opus
+scp ~/dn-build/droppedneedle-3.5.0-opus.tar juca@10.10.10.230:/tmp/
+```
+
 No LXC `10.10.10.230`:
 
 ```sh
+podman load -i /tmp/droppedneedle-3.5.0-opus.tar
 cd /home/juca/workspace/lab/services/music/droppedneedle
 
-# 1. Criar .env local (TZ e MUSIC_BASE_PATH)
+# 1. Criar .env local (TZ e MUSIC_BASE_PATH) — só na primeira vez;
+#    numa migração de ~/workspace/lab/services/droppedneedle/ (pasta antiga,
+#    pré-music/), copiar .env, admin-credentials.txt, config/ e cache/ ANTES
+#    de subir, com backup tarball e conferência por md5 — ver NOTES.md §6.
+#    Subir com cache/config vazios cria um banco novo e perde o existente.
 cp -n .env.example .env
 
-# 2. Build direto no server (shallow fetch + patch Opus + Dockerfile.slim)
-chmod +x build.sh
-./build.sh
-
-# 3. Subir/recriar o container
+# 2. Subir/recriar o container
 podman-compose up -d
 
-# 4. Verificar saúde e logs
+# 3. Verificar saúde e logs
 podman ps
 curl -s [http://127.0.0.1:8688/health](http://127.0.0.1:8688/health)
 podman logs -f droppedneedle
 ```
 
 A imagem usada é a build local `localhost/droppedneedle:3.5.0-opus`, baseada
-no upstream v3.5.0 (`0ad5da8`) com `patches/opus-import.patch`. Ela foi
+no upstream v3.5.0 (`0ad5da8`; a tag atual `v3.5.0` é `e54e8b8` e o patch
+aplica limpo nela) com `patches/opus-import.patch`. Ela foi
 validada com o `slskd` `0.26.2.0`. A autenticação inicial e a configuração do
 cliente de download/biblioteca são feitas pela UI em
 `http://10.10.10.230:8688` ou pela API v3.
@@ -87,7 +112,9 @@ cliente de download/biblioteca são feitas pela UI em
 O script `build.sh` automatiza o build direto no servidor usando
 `nice -n 15 ionice -c 3`, `--cpu-period` / `--cpu-quota` (80% da CPU),
 `--memory` (85% da RAM), `--memory-swap` (150%) e `CARGO_BUILD_JOBS`
-proporcional às vCPUs (mínimo `1`). Caso o Podman rootless no Alpine reclame
+proporcional às vCPUs (mínimo `1`). **Ele para o `slskd` durante o build** e
+só o religa no `trap EXIT` — build interrompido deixa o `slskd` parado
+(religue com `podman start slskd`). Caso o Podman rootless no Alpine reclame
 de falta de delegação cgroup v2 para `--cpu-period`, `--cpu-quota`, `--memory`
 ou `--memory-swap`, remova essas quatro flags mantendo `nice`, `ionice` e
 `CARGO_BUILD_JOBS=1`.
