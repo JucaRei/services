@@ -425,8 +425,9 @@ por timeout de TLS.
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT
       `10.10.10.66:4533` (unit de host `lxc-player-nat.service`, cópia em
-      `music/navidrome/host/`, enabled+active). Falta só criar o admin
-      na UI no primeiro acesso.
+      `music/navidrome/host/`, enabled+active). **Admin criado pelo
+      usuário** (`juca`; senha fora de qualquer doc) e login validado
+      via Subsonic `ping.view` -> `status:"ok"` (Navidrome 0.65.0).
 - [x] **Autostart das LXC unprivileged do Transpeed sem login**: linger do
       `juca` já estava ativo e `lxc-autostart.service` (usuário) enabled,
       mas **sem `Delegate=yes`** o systemd de dentro falhava no
