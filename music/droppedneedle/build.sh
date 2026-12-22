@@ -8,14 +8,14 @@ DOCKERFILE="${BASE_DIR}/Dockerfile.slim"
 WORKDIR="$(mktemp -d /tmp/droppedneedle-build.XXXXXX)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
-# --- Limites de recursos (80% CPU / 85% RAM) ---
+# --- Limites de recursos (80% CPU / 85% RAM / 200% swap) ---
 TOTAL_CPUS="$(nproc 2>/dev/null || echo 1)"
 TOTAL_MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
 
 CPU_PERIOD=100000
 CPU_QUOTA="$(awk -v c="$TOTAL_CPUS" -v p="$CPU_PERIOD" 'BEGIN { printf "%d", c * 0.80 * p }')"
 MEM_LIMIT_MB="$(awk -v m="$TOTAL_MEM_KB" 'BEGIN { printf "%d", (m * 0.85) / 1024 }')"
-MEM_SWAP_MB="$(awk -v m="$TOTAL_MEM_KB" 'BEGIN { printf "%d", (m * 1.50) / 1024 }')"
+MEM_SWAP_MB="$(awk -v m="$TOTAL_MEM_KB" 'BEGIN { printf "%d", (m * 2.00) / 1024 }')"
 CARGO_JOBS="$(awk -v c="$TOTAL_CPUS" 'BEGIN { j = int(c * 0.80); if (j < 1) j = 1; print j }')"
 
 echo "Limites: CPU=${CPU_QUOTA}/${CPU_PERIOD} (80%) | RAM=${MEM_LIMIT_MB}m (swap=${MEM_SWAP_MB}m) | CARGO_BUILD_JOBS=${CARGO_JOBS}"
