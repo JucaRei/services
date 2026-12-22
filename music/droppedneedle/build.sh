@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REF="0ad5da8"
+REF="v3.5.0"
 BASE_DIR="$(pwd)"
 PATCH="${BASE_DIR}/patches/opus-import.patch"
 DOCKERFILE="${BASE_DIR}/Dockerfile.slim"
@@ -20,7 +20,7 @@ CARGO_JOBS="$(awk -v c="$TOTAL_CPUS" 'BEGIN { j = int(c * 0.80); if (j < 1) j = 
 
 echo "Limites: CPU=${CPU_QUOTA}/${CPU_PERIOD} (80%) | RAM=${MEM_LIMIT_MB}m (swap=${MEM_SWAP_MB}m) | CARGO_BUILD_JOBS=${CARGO_JOBS}"
 
-# 1. Shallow fetch apenas do commit 0ad5da8 (mais rápido e leve)
+# 1. Shallow fetch da tag v3.5.0
 mkdir -p "$WORKDIR"
 cd "$WORKDIR"
 git init -q
