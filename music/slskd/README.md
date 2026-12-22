@@ -163,7 +163,11 @@ Disparado pelo evento `DownloadDirectoryComplete`:
      para que o DroppedNeedle não o veja durante a conversão;
    - converte para um temporário oculto no mesmo diretório
      `.${stem}.opus.tmp.$$.opus` com `libopus`, `128k` VBR, esforço máximo
-     `compression_level 10` e `-application audio`, preservando metadados
+     `compression_level 10` e `-application audio`, preservando metadados;
+   - **sanitiza metadados**: remove chaves de comentário fora de
+     `0x20–0x7D` exceto `=` (ex.: a chave `❤` de M4As iTunes, que o
+     DroppedNeedle recusa ao regravar tags Vorbis), via remux `-c copy`
+     por chave inválida, antes de validar/publicar
      (é o teto de qualidade/espaço do libopus nessa taxa; abaixo de ~112 kbps
      o Opus sai da faixa `mp3_320` e a política `quality_min` rejeita);
    - valida o temporário com `ffprobe` (codec `opus`, duração > 0 e arquivo
@@ -181,8 +185,9 @@ Bitrate configurável pelo ambiente do container, por exemplo
 qualidade).
 
 Testes reais do hook no container: FLAC, MP3 320, M4A e WAV sintéticos →
-arquivo único `.opus` válido no mesmo diretório, original apagado; FLAC
-corrompido restaurado; path com `..` ignorado.
+arquivo único `.opus` válido no mesmo diretório, original apagado; MP3 com
+metadado `❤=1` → chave removida, demais tags preservadas; FLAC corrompido
+restaurado; path com `..` ignorado.
 
 Os 112 `.flac` de `/mnt/transpeed1/Music/share-temp` foram convertidos
 in-place para `.opus` 128k VBR com a mesma receita (`ffmpeg -c:a libopus -b:a

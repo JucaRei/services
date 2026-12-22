@@ -73,6 +73,32 @@ find "$REAL_DIR" -type f \( \
     -o -iname '*.wav' -o -iname '*.ape' -o -iname '*.wv' \
   \) > "$LIST_FILE"
 
+# Remove chaves de comentário que o DroppedNeedle recusa ao regravar tags
+# Vorbis: válidas são bytes 0x20-0x7D exceto '=' (ex.: a chave "❤" que
+# M4As de origem iTunes trazem). Best-effort: se o remux falhar, mantém o
+# arquivo como está (a validação seguinte ainda protege o original).
+sanitize_metadata() {
+  _file="$1"
+  _keys="$(mktemp /tmp/flac2opus-keys.XXXXXX)"
+  ffprobe -v error -select_streams a:0 -show_entries stream_tags \
+    -of json "$_file" 2>/dev/null \
+    | jq -r '.streams[0].tags // {} | keys[] | select((test("^[ -}]+$") | not) or contains("="))' \
+    > "$_keys" 2>/dev/null || true
+  [ -s "$_keys" ] || { rm -f "$_keys"; return 0; }
+  while IFS= read -r _key; do
+    [ -n "$_key" ] || continue
+    _tmp2="${_file}.clean.$$.opus"
+    if ffmpeg -nostdin -loglevel error -y -i "$_file" -map 0:a:0 -c:a copy \
+        -f opus -map_metadata 0 -metadata:s:a "$_key"="" "$_tmp2" 2>/dev/null; then
+      mv -f "$_tmp2" "$_file"
+    else
+      rm -f "$_tmp2"
+    fi
+  done < "$_keys"
+  rm -f "$_keys"
+  return 0
+}
+
 while IFS= read -r file; do
   name="${file##*/}"
   # Nunca processa arquivos ocultos (temporários de execuções anteriores).
@@ -108,6 +134,7 @@ while IFS= read -r file; do
       -map 0:a:0 -c:a libopus -b:a "$BITRATE" -vbr on -compression_level 10 \
       -application audio \
       -map_metadata 0 "$TMP_FILE" \
+    && sanitize_metadata "$TMP_FILE" \
     && is_valid_opus "$TMP_FILE"; then
     # Só substitui o destino e apaga o original após validar o temporário.
     mv -f "$TMP_FILE" "$out"

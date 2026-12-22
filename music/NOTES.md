@@ -443,12 +443,24 @@ por timeout de TLS.
       containers internos do `almadocker` (samba, attic(-db),
       diskover(-es)) religaram. **Não reiniciar `lxc-net` sem planejar
       a religada das LXC do usuário.**
-- [ ] M4A nativo ponta a ponta: **inconclusivo por peer** — o único
-      candidato só-M4A dos álbuns varridos (`Metallica – Master of
-      Puppets`, peer `kringelorde`, 257 kbps) não aceita enqueue
-      (timeout 5s do slskd, 2 tentativas; tasks canceladas, sem
-      resíduos). Caminho M4A→Opus já validado no hook (sintético) e
-      fallback MP3 validado nativo 15/15; repetir quando houver peer M4A.
+- [x] **M4A nativo ponta a ponta 11/11** (2026-12-22) — com achado no caminho:
+  - Peer `kringelorde` (Metallica M4A 257k) **não aceita enqueue**
+    (timeout 5s do slskd, 2 tentativas; tasks canceladas, sem resíduos).
+  - Peer seguinte: Coldplay – *A Rush of Blood to the Head* (M4A, `Zwolle.NL`,
+    slot livre): download **11/11** → hook converteu → landing rejeitou
+    com `corrupt`: `invalid comment key '❤'` (chave herdada do M4A via
+    `-map_metadata 0`; o DN recusa ao regravar o comentário Vorbis).
+  - **Correção no hook**: `sanitize_metadata()` remove chaves fora de
+    `0x20–0x7D` exceto `=` antes de validar; **bug do remux**: o temp de
+    limpeza terminava sem extensão (`.6620`) e o ffmpeg não inferia o
+    muxer — corrigido p/ sufixo `.opus` + `-f opus`. Validado com MP3
+    sintético contendo `❤=1` (chave removida, `title`/`artist` intactos).
+  - Arquivos já convertidos do Coldplay sanitizados à mão (mesma chave) e
+    task reimportada (`POST /downloads/tasks/{id}/reimport`, resposta pode
+    demorar >30s): **`outcome="imported" imported=11`**, 11 `.opus` em
+    `library/Coldplay/A Rush of Blood to the Head (2002)/`, `downloads/`
+    limpo. Library total: **54 `.opus`** (43 + 11). Navidrome pega o álbum
+    no scan agendado (1h) ou manual pela UI.
 
 ## 8. Acesso e segredos (regras, nunca valores aqui)
 
