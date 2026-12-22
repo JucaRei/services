@@ -294,8 +294,9 @@ por timeout de TLS.
 - [x] `share-temp`: 112 `.opus` / 0 `.flac` / 41 `.m4a` / 2 `.mp3` /
       `playlist.m3u`; 112 validados com `ffprobe`.
 - [x] Hook implantado na LXC (`music/slskd/config/scripts/flac2opus.sh`,
-      md5 `878a5a0c…`, `chmod +x` feito) e testado com FLAC sintético
-      (converte, restaura em falha, ignora traversal).
+      md5 novo, `chmod +x` feito). Testado com FLAC sintético (converte, restaura
+      em falha, ignora traversal) e depois generalizado: MP3 320, M4A e WAV
+      sintéticos → `.opus` válido, original apagado.
 - [x] `slskd` religado (`/health` 200 em `:5030`, Soulseek `juca800`).
 - [x] Runtime DN migrado p/ `music/droppedneedle/` com backup + md5 conferido.
 - [x] Cron healthcheck (slskd+droppedneedle) e autostart OpenRC instalados.
@@ -343,6 +344,44 @@ por timeout de TLS.
       `ffprobe -show_entries stream_tags`, sensível a caixa) e `downloads/`
       limpo pela cleanup. As 3 faixas parciais de Beast In Black (run
       anterior) seguem na library; completar aquele álbum é opcional.
+- [x] **Beast In Black – From Hell With Love completo 13/13** (2026-12-22):
+      após failovers ruins (`deveng` 0 arquivos; `zorprimal` lento 1/26,
+      cancelado), pick manual do peer `xtdeck` (slot livre) baixou 13/13 →
+      hook → import **10 + 3 held**. Os 3 held eram `target_occupied`
+      (duplicatas das 3 faixas já na library) e foram descartados via
+      `POST /api/v3/held/1/discard` (resposta `discarded: 3`); library
+      ficou com os 13 `.opus`. `downloads/` limpo.
+- [x] **Preferência de qualidade: FLAC primeiro; sem FLAC, o melhor lossy**
+      (2026-12-22):
+  - Hook `flac2opus.sh`: converte `.flac`, `.mp3`, `.m4a`, `.wav`, `.ape`,
+    `.wv` → Opus `128k` VBR (`-application audio`, `compression_level 10`,
+    esforço máximo) no mesmo diretório, validates `ffprobe`, apaga o
+    original (só o `.opus` fica). `.opus`/`.ogg` pousam como estão.
+  - Patch DN: `CONVERTED_SOURCE_EXTENSIONS` no locator e em `remote_folders`;
+    `recipe_fit`/`names_format`: WAV/APE/WV leem por FLAC, M4A com bit depth
+    (ALAC) por FLAC, M4A/AAC por MP3 (bitrate). Testes **140 passed**.
+  - Receita atualizada via API:
+    `[flac hi_res, mp3 320_plus (>=320), mp3 custom 256–319]` — o
+    `quality_min` derivou para `mp3_256`, `quality_recipe_status=valid`.
+  - **E2E fallback MP3→Opus**: `Within Temptation – The Unforgiving` (peer
+    `ricky6067`, MP3 320, slot livre): 16 arquivos baixados/convertidos,
+    **`outcome="imported" imported=15`** em
+    `library/Within Temptation/The Unforgiving (2011)/` (`.opus` ~127 kbps),
+    `downloads/` limpo. Log de espera durante a conversão confirmado.
+  - Imagem funcional `b4d864099ffa` deployada e validada nos dois E2Es. Build
+    seguinte (`95972d0ba4d8`) só troca o texto do log para “download to Opus”
+    (não afeta comportamento); deploy pendente só por bloqueio de SSH
+    (agente sem a chave `~/.ssh/nitro` — rodar `ssh-add ~/.ssh/nitro`).
+- [x] **Gluetun preparado e comentado** no `music/slskd/docker-compose.yaml`
+      (+ `GLUETUN_*`/`WIREGUARD_*` vazios no `.env.example`), rota atual
+      mantida pela `wg0` do gateway. Compose validado com `podman-compose
+      config`; arquivo deployado na LXC sem recriar containers.
+- [x] **Jellyfin = só vídeos** (NanoPi/gateway; confirmado nas notas do
+      Obsidian). Não escaneia a library de música; atualizado README/NOTES.
+- [x] **Navidrome**: README criado em `music/navidrome/README.md` com o
+      passo a passo p/ **LXC AlmaLinux no Transpeed** (`10.10.10.66`,
+      host Armbian, 4 cores/3,8 GiB, ainda sem lxc/podman); `.env.example`
+      corrigido p/ `/mnt/hd1/Music/library` (path real no Transpeed).
 - [x] `.m4a` 42→41 em `share-temp` esclarecido (2026-12-22): a
       `playlist.m3u` referencia 40 `.m4a` e **todos estão no disco** (sem
       referência quebrada); o disco tem 41 = os 40 da playlist +
@@ -493,25 +532,35 @@ no repo e atualize a versão nos READMEs. Não faça deploy sem minha
 aprovação.
 ```
 
-### 10.6 Prompt de continuação atual (pós-correção da corrida)
+### 10.6 Prompt de continuação atual (pós-fallback MP3 e pendências)
 
 ```text
-Continue o fluxo Opus do services/music/NOTES.md (§7 já está fechado:
-corrida hook×landing corrigida, E2E 15/15 importados em 2026-12-22).
-Verifique o estado atual na LXC 10.10.10.230 (podman ps, curl :8688/health
-e :5030/health, library com Amaranthe/Maximalism (2016) 15 .opus e
-Beast in Black parcial com 3 faixas). Pendências pequenas, nesta ordem:
-(1) opcional — completar o álbum Beast In Black - From Hell With Love
-(a library tem só 3 faixas): rode music/droppedneedle/e2e-opus.py ou o
-fluxo de busca/pick e confirme 13/13 sem duplicar as 3 já importadas;
-(2) investigar por que share-temp tinha 42 .m4a no inventário inicial e
-hoje tem 41 (nenhuma remoção foi feita pelo fluxo — não apague nada sem
-confirmar comigo); (3) validar o Navidrome em music/navidrome/ no
-Transpeed lendo /mnt/transpeed1/Music/library. Ao terminar cada item,
-atualize o §7 deste NOTES.md e a nota do Obsidian
-Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md (nos dois caminhos:
-/media/juca/Data/Notas/Obsidian/ e ~/gdrive/workspace/Obsidian/) e deixe
-um novo prompt de continuação. Segredos só na LXC; nada de senhas em prompt.
+Continue o fluxo Opus do services/music/NOTES.md (§7 fechado em 2026-12-22:
+corrida hook×landing corrigida; E2E FLAC 15/15 e fallback MP3 15/15; hook
+converte FLAC e, sem FLAC, MP3/M4A/WAV/APE/WV→Opus 128k VBR esforço 10,
+apagando o original; receita [flac, mp3 320, mp3 256-319]; Beast 13/13;
+Gluetun comentado; Jellyfin só vídeos; Navidrome p/ LXC Alma do Transpeed).
+Ao começar, garanta SSH na LXC: se `ssh juca@10.10.10.230 true` falhar por
+chave, peça ao usuário rodar `ssh-add ~/.ssh/nitro` num terminal (a chave é
+criptografada; nunca peça a senha).
+Pendências, nesta ordem:
+(1) Se a imagem localhost/droppedneedle:3.5.0-opus na LXC não for
+    `95972d0ba4d8` (ou seja, build 5 ainda não carregado), carregue o tar
+    ~/dn-build/droppedneedle-3.5.0-opus.tar do host via scp + podman load,
+    recrie o container (`podman rm -f droppedneedle` + podman-compose up -d
+    em music/droppedneedle) e valide /health; é só correção do texto do log.
+(2) Opcional: testar candidato M4A real pelo DN (a receita aceita M4A e o
+    hook converte), confirmando 15/15 importados.
+(3) Acompanhar o usuário na instalação do Navidrome na LXC Alma do
+    Transpeed (10.10.10.66) seguindo music/navidrome/README.md.
+(4) Futuro (diagrama §12): Nginx Proxy Manager, sonic-bridge, AudioMuse-AI,
+    Downtify — só se o usuário pedir.
+Ao concluir cada item, atualize music/NOTES.md §7 e a nota do Obsidian
+"Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md" nos dois vaults
+(/media/juca/Data/Notas/Obsidian/ e ~/gdrive/workspace/Obsidian/), com
+evidência e novo prompt; commit/push no repo. Regras: segredos só na LXC;
+mídia /mnt/transpeed1/Music sem :Z; builds no HOST em ~/dn-build (nunca
+/tmp, nunca compilar Rust na LXC); rm o tar antigo antes de podman save.
 
 ```
 

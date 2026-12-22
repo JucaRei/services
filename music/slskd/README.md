@@ -153,33 +153,52 @@ Disparado pelo evento `DownloadDirectoryComplete`:
 1. Lê `localDirectoryName` de `SLSKD_SCRIPT_DATA` via `jq` e valida, por
    prefixo e por `realpath`, que o caminho está dentro de `/app/downloads`
    (inclusive contra `..` e links simbólicos).
-2. Para cada `.flac` (ignorando arquivos ocultos):
+2. Para cada download **conversível** (ignorando arquivos ocultos):
+   `.flac`, `.mp3`, `.m4a`, `.wav`, `.ape`, `.wv` — ou seja, FLAC (preferido)
+   e, quando não há FLAC, o melhor lossy que o DroppedNeedle baixou
+   (MP3 320, M4A/AAC, MP3 256). `.opus`/`.ogg` não entram: pousam como estão.
    - se o `.opus` final já existir e for um Opus válido, remove apenas o
-     `.flac` residual (idempotência);
-   - renomeia o `.flac` de entrada para um nome oculto
-     `.{name}.flac2opus.$$.tmp`, para que o DroppedNeedle não o veja durante
-     a conversão;
+     arquivo original residual (idempotência);
+   - renomeia o original para um nome oculto `.{name}.flac2opus.$$.tmp`,
+     para que o DroppedNeedle não o veja durante a conversão;
    - converte para um temporário oculto no mesmo diretório
-     `.${stem}.opus.tmp.$$.opus` com `libopus`, `128k` VBR,
-     `compression_level 10`, preservando metadados;
+     `.${stem}.opus.tmp.$$.opus` com `libopus`, `128k` VBR, esforço máximo
+     `compression_level 10` e `-application audio`, preservando metadados
+     (é o teto de qualidade/espaço do libopus nessa taxa; abaixo de ~112 kbps
+     o Opus sai da faixa `mp3_320` e a política `quality_min` rejeita);
    - valida o temporário com `ffprobe` (codec `opus`, duração > 0 e arquivo
      não vazio);
    - só então faz `mv` atômico para o `.opus` final no mesmo diretório e
-     remove o `.flac` oculto; em falha/sinal, descarta o temporário e restaura
-     o `.flac` original.
-3. Remove diretórios vazios resultantes dentro da pasta baixada (inclusive a
-   própria pasta do download se ficar vazia), sem apagar `/app/downloads`.
+     **apaga o original** (só o `.opus` fica); em falha/sinal, descarta o
+     temporário e restaura o original.
+3. Remove diretórios vazios dentro da pasta baixada (inclusive a própria
+   pasta do download se ficar vazia), sem apagar `/app/downloads`.
 4. O `.opus` permanece em `downloads`; o DroppedNeedle o importa e tagueia
    para `library` (sem conversão para `.m4a`).
 
 Bitrate configurável pelo ambiente do container, por exemplo
-`OPUS_BITRATE=96k`; o padrão é `128k`.
+`OPUS_BITRATE=96k`; o padrão é `128k` (recomendado para manter a faixa de
+qualidade).
+
+Testes reais do hook no container: FLAC, MP3 320, M4A e WAV sintéticos →
+arquivo único `.opus` válido no mesmo diretório, original apagado; FLAC
+corrompido restaurado; path com `..` ignorado.
 
 Os 112 `.flac` de `/mnt/transpeed1/Music/share-temp` foram convertidos
 in-place para `.opus` 128k VBR com a mesma receita (`ffmpeg -c:a libopus -b:a
 128k -vbr on -compression_level 10`), validados um a um com `ffprobe` antes de
-apagar o `.flac`. Os 42 `.m4a`, 2 `.mp3` e `playlist.m3u` existentes foram
-mantidos.
+apagar o `.flac`. Os `.m4a` (41; a `playlist.m3u` referencia 40, todos
+presentes), 2 `.mp3` e `playlist.m3u` existentes foram mantidos.
+
+## Gluetun (preparado, desabilitado)
+
+A rota atual do Soulseek sai pela `wg0` do gateway OCI (`10.10.10.23`), que é
+a preferida hoje. O bloco `gluetun` e o `network_mode: service:gluetun` estão
+**comentados** no `docker-compose.yaml`, com variáveis `GLUETUN_*`/
+`WIREGUARD_*` documentadas (vazias) no `.env.example`. Para usar um dia:
+descomentar os dois blocos e preencher o `.env` — sem chaves no repo. Em LXC
+unprivileged o Gluetun exige `NET_ADMIN` + `/dev/net/tun`; se não houver,
+mantenha a rota pelo gateway.
 
 ---
 

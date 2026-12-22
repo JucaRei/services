@@ -198,4 +198,50 @@ O patch `patches/opus-import.patch` adapta o DroppedNeedle para esse fluxo:
   evidência para o arquivo local `.opus`.
 - `landing/quality.rs` e `catalog/src/local/services.rs`: Opus VBR é mapeado
   para as faixas MP3 equivalentes (`>=112` kbps → `mp3_320`, `>=80` →
-  `mp3_256`,
+  `mp3_256`, `>=48` → `mp3_192`, abaixo disso `low`); WAV/APE/WV leem pelas
+  entradas FLAC; M4A com bit depth (ALAC) também lê como FLAC/lossless e
+  M4A/AAC sem bit depth lê pela faixa MP3. Com a receita atual
+  `[flac hi_res, mp3 320_plus (>=320), mp3 custom 256–319]` (o
+  `quality_min` derivou para `mp3_256`), FLAC é sempre a primeira escolha;
+  sem FLAC, aceita MP3 320 / M4A / MP3 256 — e o hook converte tudo para
+  Opus 128k VBR (~125 kbps), que cai na faixa `mp3_320`, satisfazendo
+  `QualityAllowed`, `UpgradeFloor` e `RecipeListed`. Não foi criado um
+  `RecipeFormat::Opus`.
+- O hook também converte MP3/M4A/WAV/APE/WV→Opus e apaga o original (só o
+  `.opus` fica); o locator e `remote_folders` do patch mapeiam todas essas
+  extensões remotas para o `.opus` local. Validado em E2E real: álbum MP3 320
+  (`Within Temptation – The Unforgiving`) importou 15/15 como `.opus` com
+  tags do DN.
+- O formato `.opus` é preservado na importação e no tagueamento; o
+  DroppedNeedle não converte para `.m4a`.
+
+O fluxo foi testado ponta a ponta na LXC 230: solicitação no DroppedNeedle →
+download FLAC (ou MP3/M4A na falta de FLAC) no `slskd` → hook gera `.opus`
+em `downloads` → importação e tagueamento em `/data/library`. A biblioteca
+compartilhada em `share-temp` tem os 112 FLACs convertidos in-place para
+`.opus` 128k VBR, mantendo os `.m4a` (41), `.mp3` (2) e `playlist.m3u`.
+
+### Jellyfin e Navidrome
+
+- O **Jellyfin** desta casa é **só para vídeos** (NanoPi/gateway, shares de
+  filmes/séries/animes) — não escaneia a library de música.
+- O **Navidrome** (streaming de música) vai para uma **LXC AlmaLinux no
+  Transpeed** (`10.10.10.66`); ver [`../navidrome/README.md`](../navidrome/README.md).
+
+## Portas e rede
+
+- `8688/tcp`: UI e API v3 do DroppedNeedle (host network; expor/mapear na
+  OCI somente se necessário).
+- `127.0.0.1:5030`: API do `slskd`, mesma LXC.
+- `50300/tcp`: escuta Soulseek do `slskd` (DNAT na OCI para `10.10.10.230`).
+- Rota atual do Soulseek: `wg0` do gateway OCI (`10.10.10.23`). O Gluetun
+  está preparado e **comentado** no compose do `slskd`.
+
+## Memória e posicionamento
+
+Medição no LXC (1 vCPU, ~5,6 GiB RAM + 5,6 GiB swap na LXC 230 atual):
+`slskd` ~150 MB RSS e DroppedNeedle ~140 MB RSS, ambos saudáveis.
+Recomendação: manter os dois no Proxmox/LXC `10.10.10.230`; o Transpeed
+(`10.10.10.66`, ARM, 3,8 GiB) recebe o Navidrome em LXC Alma separada. Se a
+demanda crescer, criar uma LXC/VM separada no Proxmox com mais CPU/RAM em
+vez de migrar para o Transpeed.
