@@ -12,7 +12,7 @@ RUN npm install -g --no-audit --no-fund "$(node -p "require('./package.json').pa
 
 COPY frontend/ ./
 ENV DROPPEDNEEDLE_BASE_PATH_PLACEHOLDER=1
-ENV NODE_OPTIONS="--max-old-space-size=1024"
+ENV NODE_OPTIONS="--max-old-space-size=768"
 RUN pnpm run build
 
 # --- 2. Builder Rust (AlmaLinux 8 para compatibilidade glibc 2.28) ---
@@ -27,7 +27,9 @@ ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:/opt/rh/gcc-toolset-13/root/usr/bin:$PATH \
     LIBSQLITE3_FLAGS="-DSQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_ENABLE_STAT4" \
-    CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
+    CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
+    CARGO_INCREMENTAL=0 \
+    RUSTFLAGS="-C codegen-units=1"
 
 ARG RUSTUP_VERSION=1.29.3
 RUN case "$(uname -m)" in \
