@@ -484,9 +484,8 @@ por timeout de TLS.
       de ~5 min). Corrigido no host: `x-systemd.device-timeout=120s` no
       fstab (hd1/hd2) e `ExecStartPre` do `lxc-autostart` do usuário agora
       espera `lxcbr0` **e** `/mnt/hd1/Music/library` (até 300s). O disco
-      voltou a montar/listar; **pendente `fsck.exfat`** com tudo parado
-      (volume “not properly unmounted” no dmesg) — agendar janela com o
-      usuário. Monitores root das LXC de usuário no boot podem precisar
+      voltou a montar/listar; o `fsck.exfat` dessa época foi executado depois e veio limpo (ver
+      bullet “fsck do hd1 executado” acima). Monitores root das LXC de usuário no boot podem precisar
       de stop como root (`-P ~/.local/share/lxc`) + start via scope
       delegado como `juca` (padrão já usado nesta sessão).
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
