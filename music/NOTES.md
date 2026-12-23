@@ -553,6 +553,37 @@ por timeout de TLS.
     (anúncio fixado no boot) → `plugin enable bliss` + `podman restart
     navidrome`. Revalidado: extensão anunciada, `getSimilarSongs2` voltou a
     usar o bliss (Stairway/Green Eyes/Endlessly).
+- [x] **bliss-bridge v0.3.0 / plugin 0.1.2 — Fase 3 (2026-12-23)**:
+  - **Analyzer v2 (extrato deslocado)**: features extraídas de 120 s a
+    partir de **45 s** da faixa (intros longas não dominam); faixas < ~55 s
+    caem para decode desde 0 s; `DB_VERSION=2` no `bliss-scan` invalida
+    JSON v1 e força reanálise (validado nativo x86: v1→v2 reanalisou,
+    trilha sintética de 30 s fez fallback 23 features; 2ª rodada incremental
+    0 analisadas). Reanálise na `player`: 54/54 em **313 s**, 0 falhas.
+  - **Plugin 0.1.2**: novos providers `SimilarSongsByAlbum` (centroide do
+    álbum → `/api/similar_album_tracks`) e `ArtistTopSongsProvider`
+    (`getTopSongs` → `/api/artist_top_tracks`, faixas do artista ordenadas
+    pela proximidade ao centroide do artista). Server v0.3.0 com
+    `albums` no índice (coluna `album_id`) e `/health` com `"albums": 4`.
+  - Testes `tests/test_server.py` **9/9** (novos: album/dedupe, artist top).
+  - **Validação real** (2026-12-23):
+    - `/api/similar_album_tracks?album_id=0VTaILFfqGktJB9djgt6YU` → Amaranthe
+      (Leave Everything Behind live, Burn With Me live, Limitless, Endlessly),
+      nenhuma faixa do álbum de origem;
+    - `/api/artist_top_tracks?artist_id=1DoOWuNmvoPPzDcV79LWgj` → Lost, Sinéad,
+      In the Middle of the Night, Iron (Within Temptation);
+    - Subsonic `getTopSongs.view?artist=Within Temptation` → **ok** e log do
+      bridge mostra `GET /api/artist_top_tracks` (plugin E2E);
+    - `getSimilarSongs2` ok (Stairway to the Skies, Lost, Shot in the Dark);
+      `getOpenSubsonicExtensions` continua anunciando `sonicSimilarity`.
+  - **sonic-bridge lite aposentado** na `player`:
+    `systemctl disable --now sonic-bridge.service sonic-analyze.timer`
+    (ambos inactive+disabled, porta 8099 fechada, 0 processos); arquivos em
+    `/home/juca/sonic-bridge/` preservados; units/código no repo em
+    `music/sonic-bridge/` (+ banner de aposentado no README) como fallback/CLI.
+    Navidrome e bliss-bridge seguiram 200.
+  - Deploy: imagem `localhost/bliss-bridge:latest` (a3fc74788fb0), `.ndp`
+    0.1.2 + `plugin enable bliss` + restart do Navidrome (gotcha do watcher).
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

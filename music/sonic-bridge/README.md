@@ -1,5 +1,16 @@
 # sonic-bridge (lite) — lightweight sonic similarity for this library
 
+> [!note] **Aposentado na `player` (2026-12-23)**
+> O plugin Navidrome `bliss` + `bliss-bridge` (`../bliss-bridge/`) assumiu
+> similaridade sônica, Instant Mix e `sonicSimilarity` no Navidrome. Para
+> liberar CPU/RAM na LXC `player`, `sonic-bridge.service` e
+> `sonic-analyze.timer` foram **desabilitados** (`systemctl disable --now
+> sonic-bridge.service sonic-analyze.timer`). O código, units e
+> `fingerprints.db` (`/home/juca/sonic-bridge/`) ficam preservados como
+> fallback/CLI; para voltar: copiar as units de `systemd/` e
+> `systemctl enable --now sonic-bridge.service sonic-analyze.timer` (e a
+> DNAT da porta 8099 em `../navidrome/host/`).
+
 A deliberately small alternative to AudioMuse-AI (upstream minimum is
 8 GB RAM): one Python process, librosa features one file at a time,
 SQLite fingerprints, cosine similarity. Runs comfortably inside the

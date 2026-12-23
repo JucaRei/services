@@ -10,6 +10,8 @@ Endpoints (GET, JSON):
   /health
   /api/similar_tracks?item_id=<media_file id>&n=10
   /api/artist_tracks?artist_id=<artist id>&count=10
+  /api/similar_album_tracks?album_id=<album id>&count=10
+  /api/artist_top_tracks?artist_id=<artist id>&count=10
   /api/similar_artists?artist_id=<artist id>&n=10
   /api/find_path?start_item_id=&end_item_id=&count=25
 
@@ -36,7 +38,7 @@ LIBRARY_ROOT = os.environ.get("LIBRARY_ROOT", "/music")
 BLISS_SCAN = os.environ.get("BLISS_SCAN", "/usr/local/bin/bliss-scan")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8110"))
-BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "0.2.0")
+BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "0.3.0")
 # Refuse to serve stale data once the Navidrome library changed this much.
 CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "30"))
 # Background rescans run every RESCAN_INTERVAL seconds; SIGHUP triggers one now.
@@ -55,9 +57,10 @@ class Index:
     """Tracks/artists joined with their normalised feature vectors."""
 
     def __init__(self):
-        self.tracks = {}          # navidrome id -> dict(path, title, artist, album, artist_id, vec)
+        self.tracks = {}          # navidrome id -> dict(path, title, artist, album, artist_id, album_id, vec)
         self.by_path = {}         # relative path -> navidrome id
         self.artists = {}         # artist_id -> dict(name, vec)
+        self.albums = {}          # album_id -> dict(name, artist, vec)
         self.missing = 0          # bliss rows without a Navidrome track
 
 
@@ -65,7 +68,7 @@ def _read_navidrome():
     con = sqlite3.connect(f"file:{NAVIDROME_DB}?mode=ro", uri=True, timeout=10)
     try:
         rows = con.execute(
-            "SELECT id, path, title, artist, album, artist_id FROM media_file"
+            "SELECT id, path, title, artist, album, artist_id, album_id FROM media_file"
             " WHERE COALESCE(missing, 0) = 0"
         ).fetchall()
         artists = dict(con.execute("SELECT id, name FROM artist").fetchall())
@@ -131,20 +134,23 @@ def build_index():
         print(f"navidrome db unreadable ({NAVIDROME_DB}): {error}", file=sys.stderr, flush=True)
         return index
     matched = []
-    for track_id, path, title, artist, album, artist_id in rows:
+    for track_id, path, title, artist, album, artist_id, album_id in rows:
         key = _norm_path(path)
         entry = bliss_tracks.get(key)
         if not entry or not entry.get("features"):
             continue
-        matched.append((track_id, key, title or "", artist or "", album or "", artist_id, entry["features"]))
+        matched.append((track_id, key, title or "", artist or "", album or "",
+                        artist_id, album_id, entry["features"]))
     index.missing = len(bliss_tracks) - len(matched)
-    normalised = _zscore_and_normalise([m[6] for m in matched])
+    normalised = _zscore_and_normalise([m[7] for m in matched])
     by_artist = {}
+    by_album = {}
     for m, vec in zip(matched, normalised):
-        track_id, key, title, artist, album, artist_id = m[:6]
+        track_id, key, title, artist, album, artist_id, album_id = m[:7]
         index.tracks[track_id] = {
             "id": track_id, "path": key, "title": title, "artist": artist,
-            "album": album, "artist_id": artist_id, "vec": vec,
+            "album": album, "artist_id": artist_id, "album_id": album_id,
+            "vec": vec,
         }
         index.by_path[key] = track_id
         if artist_id:
@@ -152,10 +158,21 @@ def build_index():
             bucket["vecs"].append(vec)
             if not bucket["name"]:
                 bucket["name"] = artist
+        if album_id:
+            bucket = by_album.setdefault(album_id, {"vecs": [], "name": album})
+            bucket["vecs"].append(vec)
+            if not bucket["name"]:
+                bucket["name"] = album
     for artist_id, bucket in by_artist.items():
         index.artists[artist_id] = {
             "id": artist_id,
             "name": artist_names.get(artist_id) or bucket["name"],
+            "vec": _mean_vec(bucket["vecs"]),
+        }
+    for album_id, bucket in by_album.items():
+        index.albums[album_id] = {
+            "id": album_id,
+            "name": bucket["name"],
             "vec": _mean_vec(bucket["vecs"]),
         }
     return index
@@ -256,6 +273,49 @@ def similar_artists(index, artist_id, count):
     return out, None
 
 
+def album_tracks(index, album_id, count):
+    """Tracks outside the album that sound like the album as a whole."""
+    album = index.albums.get(album_id)
+    if album is None:
+        return None, "unknown or unanalyzed album_id"
+    album_keys = {
+        _dedupe_key(t) for t in index.tracks.values() if t.get("album_id") == album_id
+    }
+    scored = []
+    for other in index.tracks.values():
+        if other.get("album_id") == album_id:
+            continue
+        cos = _dot(album["vec"], other["vec"])
+        scored.append(((cos + 1.0) / 2.0, other))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    out, seen = [], set(album_keys)
+    for sim, other in scored:
+        key = _dedupe_key(other)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(_track_payload(other, sim))
+        if len(out) >= count:
+            break
+    return out, None
+
+
+def artist_top_tracks(index, artist_id, count):
+    """The artist's own tracks, most representative first (central to the
+    artist's average sonic profile) — a local stand-in for 'top songs'."""
+    seed = index.artists.get(artist_id)
+    if seed is None:
+        return None, "unknown or unanalyzed artist_id"
+    scored = []
+    for track in index.tracks.values():
+        if track.get("artist_id") != artist_id:
+            continue
+        cos = _dot(seed["vec"], track["vec"])
+        scored.append(((cos + 1.0) / 2.0, track))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [_track_payload(track, sim) for sim, track in scored[:count]], None
+
+
 def find_path(index, start_id, end_id, count):
     start = index.tracks.get(start_id)
     end = index.tracks.get(end_id)
@@ -334,6 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                 "version": BRIDGE_VERSION,
                 "tracks": len(index.tracks),
                 "artists": len(index.artists),
+                "albums": len(index.albums),
                 "unmatched_bliss": index.missing,
                 "last_scan_at": last_scan_at,
                 "now": int(time.time()),
@@ -349,6 +410,18 @@ class Handler(BaseHTTPRequestHandler):
             artist_id = q("artist_id", "")
             count = max(1, min(qint("count", 10), 100))
             out, err = artist_tracks(index, artist_id, count)
+            self._json(404 if err else 200, {"error": err} if err else out)
+            return
+        if parsed.path == "/api/similar_album_tracks":
+            album_id = q("album_id", "")
+            count = max(1, min(qint("count", 10), 100))
+            out, err = album_tracks(index, album_id, count)
+            self._json(404 if err else 200, {"error": err} if err else out)
+            return
+        if parsed.path == "/api/artist_top_tracks":
+            artist_id = q("artist_id", "")
+            count = max(1, min(qint("count", 10), 100))
+            out, err = artist_top_tracks(index, artist_id, count)
             self._json(404 if err else 200, {"error": err} if err else out)
             return
         if parsed.path == "/api/similar_artists":

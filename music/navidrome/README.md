@@ -108,9 +108,13 @@ da library), `ND_DATAFOLDER=/data`, `ND_SCANSCHEDULE=1h`,
 
 O Navidrome da `player` roda com plugins habilitados e o plugin local
 **`bliss.ndp`** (`music/bliss-bridge/`), que dá **Instant Mix**, similar
-songs/artists (`getSimilarSongs2`, `getArtistInfo2`) e a extensão OpenSubsonic
-**`sonicSimilarity`** (`getSonicSimilarTracks`) com análise local leve
-(bliss-rs), sem depender do AudioMuse-AI.
+songs/artists (`getSimilarSongs2`, `getArtistInfo2`), **similar songs por
+álbum** (`SimilarSongsByAlbum`), **Top Songs** (`getTopSongs` /
+`ArtistTopSongsProvider`) e a extensão OpenSubsonic **`sonicSimilarity`**
+(`getSonicSimilarTracks`) com análise local leve (bliss-rs), sem depender
+do AudioMuse-AI. O antigo `sonic-bridge` lite (`:8099`, librosa) foi
+aposentado na `player` (units desabilitadas em 2026-12-23; código mantido
+como fallback em `music/sonic-bridge/`).
 
 - Container `bliss-bridge` (Podman rootful na `player`, host net, `:8110`):
   analisa `/mnt/hd1/Music/library` com `bliss-scan` e responde similaridade

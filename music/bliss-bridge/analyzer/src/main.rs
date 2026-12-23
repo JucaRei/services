@@ -2,10 +2,13 @@
 //! by the ffmpeg CLI (so Ogg/Opus and every other format work without
 //! linking libav). Writes/updates a JSON file:
 //!
-//!   {"version":1,"root":"/music","tracks":{"<rel/path.opus>":{"mtime":..,"size":..,"features":[...]}}}
+//!   {"version":2,"root":"/music","tracks":{"<rel/path.opus>":{"mtime":..,"size":..,"features":[...]}}}
 //!
+//! Features are taken from a 120 s excerpt starting at 45 s (so intros do not
+//! dominate); tracks shorter than that fall back to decoding from 0 s.
 //! Incremental: files whose mtime+size match are skipped; entries whose file
-//! vanished are pruned. One track at a time (low RAM, fine on a Cortex-A53).
+//! vanished are pruned; a DB_VERSION bump invalidates all features. One track
+//! at a time (low RAM, fine on a Cortex-A53).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,7 +20,11 @@ use bliss_audio::Song;
 use serde::{Deserialize, Serialize};
 
 const AUDIO_EXTS: &[&str] = &["opus", "flac", "mp3", "m4a", "ogg", "wav"];
+const DB_VERSION: u32 = 2;
+const EXCERPT_START_SECONDS: u32 = 45;
 const MAX_EXCERPT_SECONDS: u32 = 120;
+// If the shifted window yields less audio than this, decode from 0 s instead.
+const MIN_SHIFTED_SECONDS: u32 = 10;
 const SAMPLE_RATE: u32 = 22050;
 const MAX_FAILURES: u32 = 5;
 const RETRY_SECS: u64 = 7 * 24 * 3600;
@@ -85,25 +92,29 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Decode the first MAX_EXCERPT_SECONDS of `path` to mono f32 @ 22050 Hz.
-fn decode(path: &Path) -> Result<Vec<f32>, String> {
-    let output = Command::new("ffmpeg")
-        .args(["-nostdin", "-v", "error", "-i"])
-        .arg(path)
-        .args([
-            "-t",
-            &MAX_EXCERPT_SECONDS.to_string(),
-            "-ar",
-            &SAMPLE_RATE.to_string(),
-            "-ac",
-            "1",
-            "-f",
-            "f32le",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .stdout(Stdio::piped())
+/// Decode up to MAX_EXCERPT_SECONDS starting at `start` seconds of `path`
+/// to mono f32 @ 22050 Hz.
+fn ffmpeg_decode(path: &Path, start: u32, duration: u32) -> Result<Vec<f32>, String> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-nostdin", "-v", "error", "-i"]).arg(path);
+    if start > 0 {
+        cmd.args(["-ss", &start.to_string()]);
+    }
+    cmd.args([
+        "-t",
+        &duration.to_string(),
+        "-ar",
+        &SAMPLE_RATE.to_string(),
+        "-ac",
+        "1",
+        "-f",
+        "f32le",
+        "-",
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::piped())
+    .stdout(Stdio::piped());
+    let output = cmd
         .output()
         .map_err(|error| format!("ffmpeg: {error}"))?;
     if !output.status.success() {
@@ -121,6 +132,17 @@ fn decode(path: &Path) -> Result<Vec<f32>, String> {
         return Err("no samples decoded".into());
     }
     Ok(samples)
+}
+
+fn decode(path: &Path) -> Result<Vec<f32>, String> {
+    let min_shifted = (SAMPLE_RATE * MIN_SHIFTED_SECONDS) as usize;
+    if let Ok(samples) = ffmpeg_decode(path, EXCERPT_START_SECONDS, MAX_EXCERPT_SECONDS) {
+        if samples.len() >= min_shifted {
+            return Ok(samples);
+        }
+    }
+    // Short track (or unseekable stream): decode from the beginning.
+    ffmpeg_decode(path, 0, MAX_EXCERPT_SECONDS)
 }
 
 fn main() {
@@ -151,7 +173,13 @@ fn main() {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    db.version = 1;
+    if db.version != DB_VERSION {
+        // Extraction changed (e.g. shifted excerpt): drop old features so
+        // every file is re-analysed on this scan.
+        db.tracks.clear();
+        db.failures.clear();
+    }
+    db.version = DB_VERSION;
     db.root = root.to_string_lossy().into_owned();
 
     let mut files = Vec::new();

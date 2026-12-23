@@ -25,8 +25,10 @@ const (
 
 var (
 	_ metadata.SimilarSongsByTrackProvider  = (*blissPlugin)(nil)
+	_ metadata.SimilarSongsByAlbumProvider  = (*blissPlugin)(nil)
 	_ metadata.SimilarSongsByArtistProvider = (*blissPlugin)(nil)
 	_ metadata.SimilarArtistsProvider       = (*blissPlugin)(nil)
+	_ metadata.ArtistTopSongsProvider       = (*blissPlugin)(nil)
 	_ sonicsimilarity.SonicSimilarity       = (*blissPlugin)(nil)
 )
 
@@ -139,6 +141,50 @@ func (p *blissPlugin) GetSimilarSongsByArtist(input metadata.SimilarSongsByArtis
 		return nil, fmt.Errorf("bliss-bridge artist_tracks parse: %w", err)
 	}
 	return &metadata.SimilarSongsResponse{Songs: toSongRefs(tracks)}, nil
+}
+
+func (p *blissPlugin) GetSimilarSongsByAlbum(input metadata.SimilarSongsByAlbumRequest) (*metadata.SimilarSongsResponse, error) {
+	if input.ID == "" {
+		return nil, fmt.Errorf("album id is required")
+	}
+	count := int(input.Count)
+	if count <= 0 {
+		count = defaultTrackCount
+	}
+	params := url.Values{}
+	params.Set("album_id", input.ID)
+	params.Set("count", strconv.Itoa(count))
+	body, err := getJSON("/api/similar_album_tracks", params)
+	if err != nil {
+		return nil, err
+	}
+	var tracks []trackResponse
+	if err := json.Unmarshal(body, &tracks); err != nil {
+		return nil, fmt.Errorf("bliss-bridge similar_album_tracks parse: %w", err)
+	}
+	return &metadata.SimilarSongsResponse{Songs: toSongRefs(tracks)}, nil
+}
+
+func (p *blissPlugin) GetArtistTopSongs(input metadata.TopSongsRequest) (*metadata.TopSongsResponse, error) {
+	if input.ID == "" {
+		return nil, fmt.Errorf("artist id is required")
+	}
+	count := int(input.Count)
+	if count <= 0 {
+		count = defaultTrackCount
+	}
+	params := url.Values{}
+	params.Set("artist_id", input.ID)
+	params.Set("count", strconv.Itoa(count))
+	body, err := getJSON("/api/artist_top_tracks", params)
+	if err != nil {
+		return nil, err
+	}
+	var tracks []trackResponse
+	if err := json.Unmarshal(body, &tracks); err != nil {
+		return nil, fmt.Errorf("bliss-bridge artist_top_tracks parse: %w", err)
+	}
+	return &metadata.TopSongsResponse{Songs: toSongRefs(tracks)}, nil
 }
 
 func (p *blissPlugin) GetSimilarArtists(input metadata.SimilarArtistsRequest) (*metadata.SimilarArtistsResponse, error) {

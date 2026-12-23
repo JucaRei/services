@@ -24,20 +24,21 @@ def _make_mock(base: Path):
     con = sqlite3.connect(db_path)
     con.execute(
         "CREATE TABLE media_file (id TEXT PRIMARY KEY, path TEXT, title TEXT,"
-        " artist TEXT, album TEXT, artist_id TEXT, missing INTEGER DEFAULT 0)"
+        " artist TEXT, album TEXT, artist_id TEXT, album_id TEXT,"
+        " missing INTEGER DEFAULT 0)"
     )
     con.execute("CREATE TABLE artist (id TEXT PRIMARY KEY, name TEXT)")
     rows = [
-        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1"),
-        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1"),
-        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Alb", "ar2"),
-        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3"),
+        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1", "al1"),
+        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1", "al1"),
+        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Other", "ar2", "al2"),
+        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3", "al3"),
         # Duplicate of id1 (same title+artist, different file): must be deduped.
-        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1"),
+        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1", "al4"),
     ]
     con.executemany(
-        "INSERT INTO media_file (id,path,title,artist,album,artist_id)"
-        " VALUES (?,?,?,?,?,?)", rows)
+        "INSERT INTO media_file (id,path,title,artist,album,artist_id,album_id)"
+        " VALUES (?,?,?,?,?,?,?)", rows)
     con.executemany("INSERT INTO artist VALUES (?,?)",
                     [("ar1", "A"), ("ar2", "B"), ("ar3", "C")])
     con.commit()
@@ -54,8 +55,8 @@ def _make_mock(base: Path):
         "A/Alb/01 One.opus": cluster(1),
         "A/Alb/02 Two.opus": cluster(2),
         "D/Alb/01 One.opus": cluster(3),
-        "B/Alb/01 Three.opus": far(1),
-        "C/Alb/01 Four.opus": far(2),
+        "B/Alb/01 Three.opus": [1.04] + [0.0] * 19,
+        "C/Alb/01 Four.opus": far(1),
     }
     bliss = {
         "version": 1,
@@ -81,6 +82,7 @@ def test_similar_tracks():
         _make_mock(Path(tmp))
         index = server.build_index()
         assert len(index.tracks) == 5
+        assert len(index.albums) == 4
         out, err = server.similar_tracks(index, "id1", 10)
         assert err is None
         ids = [t["item_id"] for t in out]
@@ -114,6 +116,33 @@ def test_similar_artists_excludes_self():
         assert err is None
         assert all(a["artist_id"] != "ar1" for a in out)
         assert {a["artist_id"] for a in out} == {"ar2", "ar3"}
+
+
+def test_album_tracks_excludes_album_and_dupes():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.album_tracks(index, "al1", 10)
+        assert err is None
+        ids = [t["item_id"] for t in out]
+        assert "id1" not in ids and "id2" not in ids
+        assert "id5" not in ids, "duplicate title+artist must be deduped"
+        assert ids[0] == "id3"
+        out, err = server.album_tracks(index, "nope", 5)
+        assert out is None and err
+
+
+def test_artist_top_tracks():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.artist_top_tracks(index, "ar1", 2)
+        assert err is None and len(out) == 2
+        assert all(t["author"] == "A" for t in out)
+        out, err = server.artist_top_tracks(index, "ar2", 10)
+        assert err is None and [t["item_id"] for t in out] == ["id3"]
+        out, err = server.artist_top_tracks(index, "nope", 5)
+        assert out is None and err
 
 
 def test_find_path_within_count_and_reaches_end():

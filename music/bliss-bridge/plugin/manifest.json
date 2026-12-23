@@ -3,7 +3,7 @@
   "id": "bliss",
   "author": "homelab",
   "website": "https://github.com/JucaRei/services/tree/main/music/bliss-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Local sonic similarity (bliss-rs) for Instant Mix / similar songs / similar artists via bliss-bridge API",
   "config": {
     "schema": {

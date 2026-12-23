@@ -3,7 +3,9 @@
 Alternativa leve ao AudioMuse-AI (~8 GB RAM lá vs ~100 MB aqui) usando
 **bliss-rs** (features MFCC/espectro/chroma/tempo) para dar ao Navidrome o
 que o plugin do AudioMuse dá: **Instant Mix**, **músicas/artistas
-similares** (`getSimilarSongs`, `getArtistInfo`) e a extensão OpenSubsonic
+similares** (`getSimilarSongs`, `getSimilarSongs2`, `getArtistInfo`),
+**similar songs por álbum** (`SimilarSongsByAlbum`), **Top Songs do
+artista** (`GetArtistTopSongs`) e a extensão OpenSubsonic
 **`sonicSimilarity`**.
 
 Não depende de modelos de IA nem de Python/NumPy: um binário Rust
@@ -27,7 +29,7 @@ bliss-bridge (container, host net, :8110)
 | Caminho | Conteúdo |
 | --- | --- |
 | `analyzer/` | Crate Rust `bliss-scan` (bliss-audio 0.14, sem decoder embutido; usa `ffmpeg` CLI) |
-| `server.py` | API HTTP stdlib (`/health`, `/api/similar_tracks`, `/api/artist_tracks`, `/api/similar_artists`, `/api/find_path`) |
+| `server.py` | API HTTP stdlib (`/health`, `/api/similar_tracks`, `/api/artist_tracks`, `/api/similar_album_tracks`, `/api/artist_top_tracks`, `/api/similar_artists`, `/api/find_path`) |
 | `Dockerfile`, `entrypoint.sh`, `docker-compose.yaml` | Imagem/container rodado na `player` (Podman rootful, host net, porta 8110) |
 | `plugin/` | Plugin Navidrome (TinyGo): `manifest.json`, `main.go`, `sonicsimilarity/` (ABI OpenSubsonic) |
 | `tests/test_server.py` | Testes unitários do `server.py` (python3 puro: `python3 tests/test_server.py`) |
@@ -123,14 +125,21 @@ Na UI do Navidrome: menu de uma música → **Instant Mix** deve usar o agente
   decodificar (PCM f32 22.05 kHz mono) e o bliss-rs só para features —
   binário estático simples (2,3 MB), sem link com libav.
 - **bliss-audio 0.14**: puro Rust (sem aubio/ffmpeg em compile-time),
-  features = 20 dimensões; distância por cosseno sobre features z-scored ao
-  longo da biblioteca (mesma receita do antigo sonic-bridge lite).
-- **Extrato de 120 s** por faixa: suficiente p/ similaridade, mantém a
-  varredura rápida na Cortex-A53.
+  features = **23 dimensões** (MFCC/espectro/chroma/tempo); distância por
+  cosseno sobre features z-scored ao longo da biblioteca (mesma receita do
+  antigo sonic-bridge lite).
+- **Extrato deslocado (v2)**: 120 s a partir de **45 s** da faixa (evita que
+  intros longas dominem a similaridade); faixas curtas (< ~55 s) caem para
+  o decodificado desde 0 s. O JSON leva `"version": 2`; bumpar `DB_VERSION`
+  no `bliss-scan` invalida as features e força reanálise.
+- **Álbum / Top songs**: `SimilarSongsByAlbum` usa o centroide do álbum
+  (média vetorial das faixas) para ranquear faixas fora do álbum;
+  `GetArtistTopSongs` devolve as faixas do próprio artista ordenadas pela
+  proximidade ao centroide do artista (proxy local de "mais tocadas").
+- O **sonic-bridge lite** (`../sonic-bridge/`, librosa, porta 8099) foi
+  **aposentado na `player`** (serviço e timer desabilitados em 2026-12-23);
+  código/units ficam no repo como fallback/CLI.
 - **Incremental**: `bliss-scan` pula arquivos com mesmo mtime/tamanho;
   o loop do container reanalisa a cada 30 min (`RESCAN_INTERVAL`).
 - **Mapa id↔path**: lido direto do `navidrome.db` (somente SELECT, WAL
   ok com o `-shm` existente).
-- O antigo **sonic-bridge lite** (`../sonic-bridge/`, librosa) fica como
-  fallback/CLI (`/similar` em `:8099`); o caminho principal para o
-  Navidrome passa a ser este plugin.
