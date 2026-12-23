@@ -390,6 +390,15 @@ por timeout de TLS.
       `03. Pretty Maids - Little Drops Of Heaven.m4a` (fora da playlist).
       Nenhuma remoção pelo fluxo; o `42` do inventário inicial foi erro de
       contagem. `share-temp` segue com 112 `.opus` intocados.
+- [x] **fsck do hd1 executado** (2026-12-23): janela com player/
+      almadocker/emulatorjs parados + slskd parado na 230 e hd1
+      desmontado no host; `fsck.exfat -n` (exfatprogs instalado no host)
+      reportou **clean: 10907 diretórios, 296800 arquivos, sem erros** —
+      o “not properly unmounted” era só a flag do power-cycle. Remontado
+      e tudo religado (LXC via scope delegado, containers via
+      `podman start`, slskd na 230); DN/Navidrome/sonic/HTTPS em 200.
+      Upgrade de confiabilidade feito junto: `x-systemd.device-timeout=120s`
+      p/ hd1/hd2 no fstab (o disco USB pode levar ~5 min no spin-up).
 - [x] **Navidrome validado localmente** (2026-12-22): imagem
       `deluan/navidrome` subiu no host de teste com amostras reais da
       library (28 `.opus`): `/ping` 200 e scan importou **15 + 13 faixas**.
