@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 const AUDIO_EXTS: &[&str] = &["opus", "flac", "mp3", "m4a", "ogg", "wav"];
 const MAX_EXCERPT_SECONDS: u32 = 120;
 const SAMPLE_RATE: u32 = 22050;
+const MAX_FAILURES: u32 = 5;
+const RETRY_SECS: u64 = 7 * 24 * 3600;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Entry {
@@ -27,11 +29,24 @@ struct Entry {
     features: Vec<f32>,
 }
 
+/// Files that failed to decode/analyse. A corrupt file would otherwise be
+/// re-tried (and re-fail) on every rescan cycle; after MAX_FAILURES tries it
+/// is only retried again after RETRY_SECS (or if the file changed).
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Failure {
+    mtime: u64,
+    size: u64,
+    fails: u32,
+    last: u64,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct Db {
     version: u32,
     root: String,
     tracks: BTreeMap<String, Entry>,
+    #[serde(default)]
+    failures: BTreeMap<String, Failure>,
 }
 
 fn mtime_secs(meta: &fs::Metadata) -> u64 {
@@ -42,7 +57,7 @@ fn mtime_secs(meta: &fs::Metadata) -> u64 {
         .unwrap_or(0)
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -57,7 +72,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         };
         if file_type.is_dir() {
-            walk(root, &path, out);
+            walk(&path, out);
         } else if file_type.is_file() {
             let ext = path
                 .extension()
@@ -99,10 +114,9 @@ fn decode(path: &Path) -> Result<Vec<f32>, String> {
         ));
     }
     let bytes = output.stdout;
-    let mut samples = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        samples.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-    }
+    let (chunks, _rest) = bytes.as_chunks::<4>();
+    let mut samples = Vec::with_capacity(chunks.len());
+    samples.extend(chunks.iter().map(|c| f32::from_le_bytes(*c)));
     if samples.is_empty() {
         return Err("no samples decoded".into());
     }
@@ -141,10 +155,14 @@ fn main() {
     db.root = root.to_string_lossy().into_owned();
 
     let mut files = Vec::new();
-    walk(&root, &root, &mut files);
+    walk(&root, &mut files);
     files.sort();
 
     let started = SystemTime::now();
+    let now = started
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let mut analyzed = 0usize;
     let mut skipped = 0usize;
     let mut failed = 0usize;
@@ -168,6 +186,16 @@ fn main() {
                 continue;
             }
         }
+        if let Some(failure) = db.failures.get(&key) {
+            if failure.mtime == mtime
+                && failure.size == size
+                && failure.fails >= MAX_FAILURES
+                && now.saturating_sub(failure.last) < RETRY_SECS
+            {
+                skipped += 1;
+                continue;
+            }
+        }
         if limit.is_some_and(|limit| analyzed >= limit) {
             continue;
         }
@@ -185,6 +213,7 @@ fn main() {
                         features,
                     },
                 );
+                db.failures.remove(&key);
                 analyzed += 1;
                 dirty = true;
                 println!(
@@ -193,13 +222,35 @@ fn main() {
                     files.len()
                 );
                 // Persist progress every few tracks: a kill never loses much.
-                if analyzed % 4 == 0 {
+                if analyzed.is_multiple_of(4) {
                     save(&db_path, &db);
                 }
             }
             Err(error) => {
                 failed += 1;
-                eprintln!("[{}/{}] FAIL {key}: {error}", index + 1, files.len());
+                let failure = db
+                    .failures
+                    .entry(key.clone())
+                    .or_insert_with(|| Failure {
+                        mtime,
+                        size,
+                        fails: 0,
+                        last: 0,
+                    });
+                if failure.mtime != mtime || failure.size != size {
+                    failure.mtime = mtime;
+                    failure.size = size;
+                    failure.fails = 0;
+                }
+                failure.fails += 1;
+                failure.last = now;
+                dirty = true;
+                eprintln!(
+                    "[{}/{}] FAIL {key} (try {}): {error}",
+                    index + 1,
+                    files.len(),
+                    failure.fails
+                );
             }
         }
     }
@@ -207,16 +258,18 @@ fn main() {
     let before = db.tracks.len();
     db.tracks.retain(|key, _| seen.contains(key));
     let pruned = before - db.tracks.len();
+    db.failures.retain(|key, _| seen.contains(key));
     if dirty || pruned > 0 {
         save(&db_path, &db);
     }
     let elapsed = started.elapsed().map(|d| d.as_secs()).unwrap_or(0);
     println!(
-        "done: {} files, {} analysed, {} unchanged, {} failed, {} pruned, {} tracked, {}s",
+        "done: {} files, {} analysed, {} unchanged, {} failed ({} cached), {} pruned, {} tracked, {}s",
         files.len(),
         analyzed,
         skipped,
         failed,
+        db.failures.len(),
         pruned,
         db.tracks.len(),
         elapsed

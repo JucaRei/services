@@ -30,7 +30,8 @@ bliss-bridge (container, host net, :8110)
 | `server.py` | API HTTP stdlib (`/health`, `/api/similar_tracks`, `/api/artist_tracks`, `/api/similar_artists`, `/api/find_path`) |
 | `Dockerfile`, `entrypoint.sh`, `docker-compose.yaml` | Imagem/container rodado na `player` (Podman rootful, host net, porta 8110) |
 | `plugin/` | Plugin Navidrome (TinyGo): `manifest.json`, `main.go`, `sonicsimilarity/` (ABI OpenSubsonic) |
-| `scripts/build.sh` | Build assistido: cross-compila o analisador + compila o `.ndp` no desktop e envia para a `player` |
+| `tests/test_server.py` | Testes unitários do `server.py` (python3 puro: `python3 tests/test_server.py`) |
+| `scripts/build.sh` | Build assistido: testes + clippy + cross-compila o analisador + compila o `.ndp` no desktop |
 
 ## Build (no desktop, nunca na TV Box)
 
@@ -40,8 +41,10 @@ cd music/bliss-bridge
 ```
 
 O script:
+0. Roda os testes unitários do `server.py` (`tests/test_server.py`).
 1. Cross-compila `bliss-scan` para `aarch64-unknown-linux-gnu.2.28` com
-   `cargo-zigbuild` (container Debian) → `dist/bliss-scan`.
+   `cargo-zigbuild` (container Debian), após um `cargo clippy` consultivo
+   → `dist/bliss-scan`.
 2. Compila o plugin com TinyGo 0.40.1 (container `docker.io/tinygo/tinygo:0.40.1`)
    → `dist/bliss.ndp` (zip `manifest.json` + `plugin.wasm`).
 3. Envia `dist/bliss-scan`, `server.py`, `Dockerfile`, `entrypoint.sh`,
@@ -78,6 +81,24 @@ podman exec navidrome /app/navidrome plugin list          # bliss aparece
 podman exec navidrome /app/navidrome plugin enable bliss  # habilita
 podman restart navidrome                                  # recarrega agentes (ND_AGENTS)
 ```
+
+## Operação
+
+- **Rescan**: o `server.py` gerencia o loop (a imagem roda só o server via
+  `entrypoint.sh`): primeiro scan no boot, depois a cada `RESCAN_INTERVAL`
+  (padrão 1800 s) ou **sob demanda** com
+  `podman kill -s HUP bliss-bridge` — o SIGHUP dispara um scan imediato e o
+  índice é recarregado no próximo request.
+- **Arquivos corrompidos**: após 5 falhas consecutivas (mesmo mtime+size),
+  o `bliss-scan` só re-tenta depois de 7 dias (ou se o arquivo mudar).
+- **`/health`** retorna também `version`, `last_scan_at` (mtime do
+  `bliss.json`) e `now` — útil para monitoramento externo.
+- **Limites**: `mem_limit: 300m` e healthcheck próprio no compose.
+- **⚠️ Trocando o `.ndp`**: o watcher do Navidrome recarrega o WASM, mas o
+  plugin volta como `ENABLED=false` (e `sonicSimilarity` some da lista de
+  extensões, pois o anúncio é fixado no boot). Depois de atualizar
+  `bliss.ndp`: `podman exec navidrome /app/navidrome plugin enable bliss`
+  + `podman restart navidrome`.
 
 ## Validação
 

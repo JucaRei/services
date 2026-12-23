@@ -526,6 +526,33 @@ por timeout de TLS.
     Podman) gera `dist/bliss-scan` e `dist/bliss.ndp`.
   - O sonic-bridge lite antigo (`music/sonic-bridge/`, porta 8099) fica
     como fallback/CLI; o caminho do Navidrome agora é o plugin `bliss`.
+- [x] **bliss-bridge v0.2.0 (Fase 1+2 de melhorias)** (2026-12-23):
+      revisão/qualidade sobre o plugin bliss:
+  - `server.py` agora gerencia o próprio loop de scan (entrypoint só executa
+    o server): primeiro scan no boot, rescan a cada `RESCAN_INTERVAL` (30 min)
+    ou **sob demanda via SIGHUP** (`podman kill -s HUP bliss-bridge`); após o
+    scan o cache do índice é invalidado.
+  - `/health` ganhou `version`, `last_scan_at` (mtime do bliss.json) e `now`.
+  - `bliss-scan`: cache de falhas — após 5 falhas consecutivas o arquivo só é
+    re-tentado após 7 dias (ou se mudar); resumo mostra `failed (N cached)`.
+  - `find_path` corrigido (nunca excede `count` itens; destino sempre é o
+    último) e código morto removido (`exclude_artist_id`, const do plugin);
+    plugin `bliss.ndp` v0.1.1 (sem mudança de comportamento).
+  - Compose do bridge: `mem_limit: 300m` + healthcheck (python urllib).
+  - Testes unitários `music/bliss-bridge/tests/test_server.py` (python3 puro,
+    7 casos: z-score, similar/dedupe/unknown, artist/similar artists,
+    find_path count+destino) integrados ao `scripts/build.sh` junto com
+    `cargo clippy` consultivo; 7/7 passando.
+  - Rebuild/redeploy feitos na `player` (imagem e .ndp novos) e revalidados:
+    `/health` `{"version":"0.2.0","tracks":54,...,"last_scan_at":...}`;
+    scan incremental 0 s (54 unchanged, cache de falhas `0 cached`);
+    **SIGHUP validado** (`podman kill -s HUP bliss-bridge` → scan imediato);
+    `find_path` ≤ count itens; clippy 0 warnings (as_chunks/is_multiple_of).
+  - **Gotcha novo**: trocar o `bliss.ndp` no `plugins/` recarrega o WASM mas
+    o plugin volta `ENABLED=false` e `sonicSimilarity` some das extensões
+    (anúncio fixado no boot) → `plugin enable bliss` + `podman restart
+    navidrome`. Revalidado: extensão anunciada, `getSimilarSongs2` voltou a
+    usar o bliss (Stairway/Green Eyes/Endlessly).
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

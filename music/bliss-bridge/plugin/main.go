@@ -16,12 +16,11 @@ import (
 )
 
 const (
-	configAPIURL          = "apiUrl"
-	defaultAPIURL         = "http://127.0.0.1:8110"
-	defaultTrackCount     = 10
-	defaultArtistCount    = 10
-	defaultPathSteps      = 25
-	sonicPathUnimplemented = false
+	configAPIURL       = "apiUrl"
+	defaultAPIURL      = "http://127.0.0.1:8110"
+	defaultTrackCount  = 10
+	defaultArtistCount = 10
+	defaultPathSteps   = 25
 )
 
 var (

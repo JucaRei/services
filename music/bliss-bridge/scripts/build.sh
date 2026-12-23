@@ -10,7 +10,10 @@ RUSTUP_HOME_DIR="${RUSTUP_HOME_DIR:-/tmp/opencode/bliss-rustup}"
 GO_MOD_CACHE="${GO_MOD_CACHE:-/tmp/opencode/go-mod-cache}"
 mkdir -p "$DIST" "$CARGO_HOME_DIR" "$RUSTUP_HOME_DIR" "$GO_MOD_CACHE"
 
-echo "==> [1/2] cross-compiling bliss-scan (aarch64-unknown-linux-gnu.2.28)"
+echo "==> [0/3] unit tests (server.py)"
+python3 "$BASE/tests/test_server.py"
+
+echo "==> [1/3] cross-compiling bliss-scan (aarch64-unknown-linux-gnu.2.28)"
 podman run --rm --network host \
   -v "$BASE/analyzer":/src -w /src \
   -v "$CARGO_HOME_DIR":/usr/local/cargo \
@@ -25,13 +28,15 @@ podman run --rm --network host \
     pip3 install --break-system-packages -q cargo-zigbuild ziglang 2>&1 | tail -1 || true
     [ -x /usr/local/cargo/bin/cargo ] || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null 2>&1
     rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 || true
+    rustup component add clippy >/dev/null 2>&1 || true
+    cargo clippy --release 2>&1 | grep -E "^(warning|error)" | head -8 || true
     cargo zigbuild --target aarch64-unknown-linux-gnu.2.28 --release 2>&1 | tail -3
     cp target/aarch64-unknown-linux-gnu/release/bliss-scan /out/bliss-scan
     rm -rf target
   '
 ls -lh "$DIST/bliss-scan"
 
-echo "==> [2/2] building Navidrome plugin with TinyGo"
+echo "==> [2/3] building Navidrome plugin with TinyGo"
 WORK=$(mktemp -d /tmp/opencode/bliss-plugin.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp -a "$BASE/plugin/." "$WORK/"

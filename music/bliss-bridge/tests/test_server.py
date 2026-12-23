@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Unit tests for bliss-bridge server.py (plain python3, no dependencies).
+
+Run: python3 tests/test_server.py
+"""
+
+import json
+import math
+import os
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import server  # noqa: E402
+
+
+def _make_mock(base: Path):
+    """Create a tiny navidrome.db + bliss.json with known geometry."""
+    db_path = base / "navidrome.db"
+    if db_path.exists():
+        db_path.unlink()
+    con = sqlite3.connect(db_path)
+    con.execute(
+        "CREATE TABLE media_file (id TEXT PRIMARY KEY, path TEXT, title TEXT,"
+        " artist TEXT, album TEXT, artist_id TEXT, missing INTEGER DEFAULT 0)"
+    )
+    con.execute("CREATE TABLE artist (id TEXT PRIMARY KEY, name TEXT)")
+    rows = [
+        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1"),
+        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1"),
+        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Alb", "ar2"),
+        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3"),
+        # Duplicate of id1 (same title+artist, different file): must be deduped.
+        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1"),
+    ]
+    con.executemany(
+        "INSERT INTO media_file (id,path,title,artist,album,artist_id)"
+        " VALUES (?,?,?,?,?,?)", rows)
+    con.executemany("INSERT INTO artist VALUES (?,?)",
+                    [("ar1", "A"), ("ar2", "B"), ("ar3", "C")])
+    con.commit()
+    con.close()
+
+    # id1/id2/id5 cluster near (1,0,...); id3/id4 far away on the first axis.
+    def cluster(seed):
+        return [1.0 + seed * 0.01] + [0.0] * 19
+
+    def far(seed):
+        return [-1.0 + seed * 0.01] + [0.5] * 19
+
+    features = {
+        "A/Alb/01 One.opus": cluster(1),
+        "A/Alb/02 Two.opus": cluster(2),
+        "D/Alb/01 One.opus": cluster(3),
+        "B/Alb/01 Three.opus": far(1),
+        "C/Alb/01 Four.opus": far(2),
+    }
+    bliss = {
+        "version": 1,
+        "root": "/music",
+        "tracks": {k: {"mtime": 1, "size": 1, "features": v}
+                   for k, v in features.items()},
+    }
+    (base / "bliss.json").write_text(json.dumps(bliss))
+    server.BLISS_DB = base / "bliss.json"
+    server.NAVIDROME_DB = db_path
+
+
+def test_zscore_and_normalise():
+    vectors = [[1.0] * 20, [3.0] * 20]
+    out = server._zscore_and_normalise(vectors)
+    for vec in out:
+        norm = math.sqrt(sum(x * x for x in vec))
+        assert abs(norm - 1.0) < 1e-6, norm
+
+
+def test_similar_tracks():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        assert len(index.tracks) == 5
+        out, err = server.similar_tracks(index, "id1", 10)
+        assert err is None
+        ids = [t["item_id"] for t in out]
+        assert "id1" not in ids
+        assert "id5" not in ids, "duplicate title+artist must be deduped"
+        assert ids[0] == "id2", "nearest cluster member should rank first"
+
+
+def test_similar_tracks_unknown():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.similar_tracks(index, "nope", 5)
+        assert out is None and err
+
+
+def test_artist_tracks_excludes_own_artist():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.artist_tracks(index, "ar1", 10)
+        assert err is None
+        assert all(t["author"] != "A" for t in out)
+
+
+def test_similar_artists_excludes_self():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.similar_artists(index, "ar1", 10)
+        assert err is None
+        assert all(a["artist_id"] != "ar1" for a in out)
+        assert {a["artist_id"] for a in out} == {"ar2", "ar3"}
+
+
+def test_find_path_within_count_and_reaches_end():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.find_path(index, "id1", "id4", 3)
+        assert err is None
+        assert len(out) <= 3, len(out)
+        assert out[-1]["item_id"] == "id4"
+        assert out[0]["item_id"] == "id1"
+
+
+def test_find_path_same_track():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.find_path(index, "id1", "id1", 5)
+        assert err is None and len(out) == 1
+
+
+def main():
+    tests = [(name, fn) for name, fn in sorted(globals().items())
+             if name.startswith("test_") and callable(fn)]
+    failures = 0
+    for name, fn in tests:
+        try:
+            fn()
+            print(f"PASS {name}")
+        except AssertionError as error:
+            failures += 1
+            print(f"FAIL {name}: {error}")
+    print(f"{len(tests) - failures}/{len(tests)} passed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
