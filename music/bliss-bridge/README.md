@@ -107,6 +107,12 @@ podman restart navidrome                                  # recarrega agentes (N
 ```sh
 # API direta (na player)
 curl -s 'http://127.0.0.1:8110/api/similar_tracks?item_id=<media_file.id>&n=5'
+curl -s 'http://127.0.0.1:8110/api/similar_album_tracks?album_id=<album.id>&count=5'
+curl -s 'http://127.0.0.1:8110/api/artist_top_tracks?artist_id=<artist.id>&count=5'
+
+# Via Subsonic: id pode ser song_id, album_id (SimilarSongsByAlbum) ou artist_id
+curl -s 'http://127.0.0.1:4533/rest/getSimilarSongs2.view?u=juca&p=...&v=1.16.1&c=test&f=json&id=<album.id>&count=5'
+curl -s 'http://127.0.0.1:4533/rest/getTopSongs.view?u=juca&p=...&v=1.16.1&c=test&f=json&artist=Within%20Temptation&count=5'
 
 # Via Subsonic no Navidrome (usuário admin, u/p)
 curl -s 'http://127.0.0.1:4533/rest/getSimilarSongs2.view?u=juca&p=...&v=1.16.1&c=test&f=json&id=<songId>&count=5'

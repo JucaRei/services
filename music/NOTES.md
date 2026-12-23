@@ -584,6 +584,18 @@ por timeout de TLS.
     Navidrome e bliss-bridge seguiram 200.
   - Deploy: imagem `localhost/bliss-bridge:latest` (a3fc74788fb0), `.ndp`
     0.1.2 + `plugin enable bliss` + restart do Navidrome (gotcha do watcher).
+  - **Follow-up (2026-12-23)**: `SimilarSongsByAlbum` confirmado **E2E via
+    Subsonic** — `getSimilarSongs2.view?id=<album_id>&count=5` (o provider
+    externo resolve qualquer entidade; `playSimilar` da UI usa o mesmo
+    endpoint) → bridge log `GET /api/similar_album_tracks?album_id=...&count=5`
+    200, retornando Amaranthe fora do álbum. `getSimilarSongs2` com
+    `id=<artist_id>` → `/api/artist_tracks` idem. UI 0.65 não tem botão
+    "Instant Mix" no menu de álbum (só faixa/artista); clientes Subsonic
+    podem usar album_id.
+  - **M4A pendency esclarecida**: E2E M4A nativo já estava validado 11/11
+    (Coldplay, 2026-12-22; `sanitize_metadata` no hook); library atual
+    confirmada: 54 `.opus` = Amaranthe 15 + Beast in Black 13 + Coldplay 11
+    + Within Temptation 15. Não há peer M4A novo necessário.
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT
@@ -761,7 +773,7 @@ no repo e atualize a versão nos READMEs. Não faça deploy sem minha
 aprovação.
 ```
 
-### 10.6 Prompt de continuação atual (pós-fallback MP3 e pendências)
+### 10.6 Prompt de continuação histórico (pós-fallback MP3; ver §7 p/ estado atual)
 
 ```text
 Continue o fluxo Opus do services/music/NOTES.md (§7 fechado em 2026-12-22:
