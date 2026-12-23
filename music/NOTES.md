@@ -448,6 +448,38 @@ por timeout de TLS.
       (unit do host atualizada). Papel agora: ponte p/ o lado Navidrome
       (playlists); similaridade em tempo real p/ clientes fica com o
       builtin do DN. Sem Docker (nativo, como pedido), ~340MB RSS no pico.
+- [x] **DN migrado da LXC 230 p/ a `player`** (2026-12-23): imagem ARM64
+      montada na player a partir de binários **cross-compilados no desktop**
+      (`cargo zigbuild --target aarch64-unknown-linux-gnu.2.28`, 16m25s;
+      frontend pré-compilado no x86) + `ffmpeg` do Debian. O build nativo
+      na TV Box foi **abandonado** (swap-thrash derrubou o host 2×; crate
+      `droppedneedle-library` sozinho pede ~1,4-2,6 GB de RSS).
+      Migração: backup tarball na 230
+      (`~/backups/droppedneedle-230-pre-player-20261223175139.tar.gz`),
+      DN parado na 230, `cache/config` copiados p/ `/opt/droppedneedle`
+      na player, compose rootful (`docker-compose.player.yaml` no repo,
+      bind `/mnt/hd1/Music:/data`). Validações: login OK, library 54
+      faixas, sound builtin com **54/54 analisadas** (terminou na 230
+      durante a janela) e `/similar` respondendo; URL do cliente slskd
+      atualizada p/ `http://10.10.10.230:5030` e CIDR da chave no
+      `slskd.yml` passou a incluir `10.10.10.66/32` (teste de conexão:
+      `valid:true`, slskd 0.26.2.0). Publicação: DNAT `:8688` no host
+      Transpeed (unit `lxc-player-nat.service` atualizada) e Caddy do
+      gateway apontando `droppedneedle.home.lan` → `10.10.10.66:8688`.
+      **slskd continua na LXC 230** (rota wg0 da OCI preservada).
+      Rollback: parar o DN na player e religar o da 230 (dados intactos lá).
+- [x] ⚠️ **Disco `/mnt/hd1` (exFAT USB) falhando** (2026-12-23): após
+      reinserção do HD pelo usuário, erros de leitura em setores iniciais
+      (`Input/output error` até no `ls` local); mounts caíram e as LXC
+      não subiram no boot (timeout de device de 5s no fstab < spin-up USB
+      de ~5 min). Corrigido no host: `x-systemd.device-timeout=120s` no
+      fstab (hd1/hd2) e `ExecStartPre` do `lxc-autostart` do usuário agora
+      espera `lxcbr0` **e** `/mnt/hd1/Music/library` (até 300s). O disco
+      voltou a montar/listar; **pendente `fsck.exfat`** com tudo parado
+      (volume “not properly unmounted” no dmesg) — agendar janela com o
+      usuário. Monitores root das LXC de usuário no boot podem precisar
+      de stop como root (`-P ~/.local/share/lxc`) + start via scope
+      delegado como `juca` (padrão já usado nesta sessão).
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

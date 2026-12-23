@@ -1,0 +1,21 @@
+# DroppedNeedle na LXC player (Transpeed) — compose rootful dentro da LXC.
+# Imagem ARM64 montada na player a partir dos binários cross-compilados no
+# desktop (ver NOTES.md §7 "Migração do DN para a player").
+services:
+  droppedneedle:
+    image: localhost/droppedneedle:3.5.0-opus-arm64
+    container_name: droppedneedle
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - PORT=8688
+      - PUID=1000
+      - PGID=1000
+      - UMASK=027
+      - SLSKD_DOWNLOADS_PATH=/data/downloads
+    volumes:
+      - ./config:/app/config
+      - ./cache:/app/cache
+      - ./plugins:/app/plugins
+      - ./imports:/app/imports
+      - /mnt/hd1/Music:/data
