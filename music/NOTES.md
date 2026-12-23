@@ -488,6 +488,44 @@ por timeout de TLS.
       bullet “fsck do hd1 executado” acima). Monitores root das LXC de usuário no boot podem precisar
       de stop como root (`-P ~/.local/share/lxc`) + start via scope
       delegado como `juca` (padrão já usado nesta sessão).
+- [x] **bliss-bridge + plugin nativo Navidrome `bliss`** (2026-12-23):
+      alternativa leve ao AudioMuse-AI usando **bliss-rs** (23 features:
+      MFCC/espectro/chroma/tempo) — sem TensorFlow/Postgres/Python pesado.
+      Novo diretório `music/bliss-bridge/`:
+  - `analyzer/` (Rust `bliss-scan`, bliss-audio 0.14 sem decoder embutido):
+    decodifica com `ffmpeg` CLI (PCM f32 22.05 kHz mono, 120 s), grava
+    `bliss.json` incremental (mtime+size), varredura de 54 faixas em
+    **258 s (~4,8 s/faixa)** na Cortex-A53. Cross-compilado no desktop
+    (`cargo zigbuild aarch64-unknown-linux-gnu.2.28`, 1,2 MB).
+  - `server.py` (stdlib): join `bliss.json` × `navidrome.db`
+    (`media_file.id ↔ path`), z-score + L2 + cosseno; endpoints
+    `/health`, `/api/similar_tracks` (item_id, n), `/api/artist_tracks`,
+    `/api/similar_artists`, `/api/find_path`; porta **8110**.
+  - `plugin/` (TinyGo 0.40.1 → `bliss.ndp`, WASM): implementa
+    `metadata.SimilarSongsByTrackProvider`/`ByArtist`/`SimilarArtists` +
+    ABI OpenSubsonic `sonicSimilarity` (`nd_get_sonic_similar_tracks`,
+    `nd_find_sonic_path`); chama `http://127.0.0.1:8110`.
+  - Podman rootful na `player` (host net, `./data` e `/navidrome` rw,
+    `/music` ro): container `bliss-bridge` em `/opt/bliss-bridge`
+    (`docker-compose.yaml` no repo; loop de rescan a cada 30 min).
+  - Navidrome (`/opt/navidrome/docker-compose.yaml` + variante no repo
+    `music/navidrome/docker-compose.player.yaml`): `ND_PLUGINS_ENABLED=true`,
+    `ND_PLUGINS_AUTORELOAD=true`, `ND_AGENTS=bliss,deezer,listenbrainz`;
+    `bliss.ndp` em `/data/plugins`, habilitado via
+    `/app/navidrome plugin enable bliss` (CLI).
+  - **Validação real**: `plugin list` mostra `bliss ... ENABLED=true`;
+    log `Loaded plugin capabilities="[MetadataAgent SonicSimilarity]"`;
+    `/health` `{"status":"ok","tracks":54,"artists":4,"unmatched_bliss":0}`;
+    `getOpenSubsonicExtensions` anuncia `sonicSimilarity`;
+    `getSimilarSongs2` e `getSonicSimilarTracks` retornam similares do
+    bliss (ex.: Sinéad → Stairway to the Skies / Green Eyes / Endlessly);
+    `getArtistInfo2` dispara `/api/similar_artists?n=150` no bridge.
+  - **Gotcha**: bliss-audio 0.14 tem **23** features (não 20) — guarda
+    inicial de 20 descartava tudo (corrigido no analyzer e no server).
+  - Build reproduzível: `music/bliss-bridge/scripts/build.sh` (desktop,
+    Podman) gera `dist/bliss-scan` e `dist/bliss.ndp`.
+  - O sonic-bridge lite antigo (`music/sonic-bridge/`, porta 8099) fica
+    como fallback/CLI; o caminho do Navidrome agora é o plugin `bliss`.
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

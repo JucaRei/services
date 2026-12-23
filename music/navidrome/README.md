@@ -103,3 +103,27 @@ da library), `ND_DATAFOLDER=/data`, `ND_SCANSCHEDULE=1h`,
 | `docker-compose.yaml` | Serviço Podman rootless (host net, `keep-id`), porta 4533. |
 | `.env.example` | Modelo de `TZ` e `MUSIC_LIBRARY_PATH` (path do Transpeed). |
 | `data/` | Banco do Navidrome (runtime; conteúdo ignorado pelo git). |
+
+## Plugins: similaridade sônica (`bliss`) e OpenSubsonic `sonicSimilarity`
+
+O Navidrome da `player` roda com plugins habilitados e o plugin local
+**`bliss.ndp`** (`music/bliss-bridge/`), que dá **Instant Mix**, similar
+songs/artists (`getSimilarSongs2`, `getArtistInfo2`) e a extensão OpenSubsonic
+**`sonicSimilarity`** (`getSonicSimilarTracks`) com análise local leve
+(bliss-rs), sem depender do AudioMuse-AI.
+
+- Container `bliss-bridge` (Podman rootful na `player`, host net, `:8110`):
+  analisa `/mnt/hd1/Music/library` com `bliss-scan` e responde similaridade
+  casando com `navidrome.db`. Compose em `music/bliss-bridge/docker-compose.yaml`.
+- Plugin em `/opt/navidrome/data/plugins/bliss.ndp`; composer do Navidrome
+  precisa de:
+  `ND_PLUGINS_ENABLED=true`, `ND_PLUGINS_AUTORELOAD=true`,
+  `ND_AGENTS=bliss,deezer,listenbrainz` (ordem importa; `bliss` primeiro).
+  O `docker-compose.yaml` deste diretório (rootless) e o
+  `docker-compose.player.yaml` (rootful, real na `player`) já têm essas vars.
+- Habilitar: `podman exec navidrome /app/navidrome plugin enable bliss`
+  (e `podman restart navidrome`).
+- Detalhes, build (desktop/Podman) e validação: `music/bliss-bridge/README.md`.
+- Se o bridge estiver de fora, o Navidrome cai para os próximos agentes
+  (deezer/listenbrainz) sem quebrar.
+

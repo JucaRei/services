@@ -1,0 +1,41 @@
+{
+  "name": "Bliss Sonic Similarity",
+  "id": "bliss",
+  "author": "homelab",
+  "website": "https://github.com/JucaRei/services/tree/main/music/bliss-bridge",
+  "version": "0.1.0",
+  "description": "Local sonic similarity (bliss-rs) for Instant Mix / similar songs / similar artists via bliss-bridge API",
+  "config": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "apiUrl": {
+          "type": "string",
+          "title": "bliss-bridge API URL",
+          "description": "Base URL of the bliss-bridge service (e.g. http://127.0.0.1:8110).",
+          "default": "http://127.0.0.1:8110"
+        }
+      }
+    },
+    "uiSchema": {
+      "type": "VerticalLayout",
+      "elements": [
+        {
+          "type": "Control",
+          "scope": "#/properties/apiUrl"
+        }
+      ]
+    }
+  },
+  "permissions": {
+    "config": {
+      "reason": "To read the bliss-bridge API URL from the plugin configuration"
+    },
+    "http": {
+      "reason": "To call the local bliss-bridge similarity API",
+      "requiredHosts": [
+        "*"
+      ]
+    }
+  }
+}

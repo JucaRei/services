@@ -1,0 +1,10 @@
+[package]
+name = "bliss-scan"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal bliss-rs analyzer: decodes with ffmpeg, stores feature vectors in JSON"
+
+[dependencies]
+bliss-audio = { version = "0.14", default-features = false, features = ["analysis"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

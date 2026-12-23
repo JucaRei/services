@@ -1,0 +1,21 @@
+# bliss-bridge na LXC player (Transpeed): API de similaridade sônica (bliss-rs)
+# para o plugin Navidrome `bliss`. Podman rootful dentro da LXC, host network.
+# A imagem localhost/bliss-bridge:latest (arm64) é montada na player com o
+# binário bliss-scan cross-compilado no desktop (ver README.md).
+services:
+  bliss-bridge:
+    image: localhost/bliss-bridge:latest
+    container_name: bliss-bridge
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TZ=America/Sao_Paulo
+      - PORT=8110
+      - BLISS_DB=/data/bliss.json
+      - NAVIDROME_DB=/navidrome/navidrome.db
+      - LIBRARY_ROOT=/music
+      - RESCAN_INTERVAL=1800
+    volumes:
+      - /mnt/hd1/Music/library:/music:ro
+      - ./data:/data
+      - /opt/navidrome/data:/navidrome

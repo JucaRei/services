@@ -22,6 +22,12 @@ services:
       ND_SESSIONTIMEOUT: 24h
       ND_BASEURL: ""
       ND_ENABLETRANSCODINGCONFIG: "true" # Habilita transcode de áudio (Opus/MP3) pela UI
+      # Plugins (bliss.ndp em ./data/plugins): similar songs / Instant Mix /
+      # sonicSimilarity via bliss-bridge (http://127.0.0.1:8110).
+      # ND_AGENTS: ordem importa; 'bliss' precisa vir antes dos demais.
+      ND_PLUGINS_ENABLED: "true"
+      ND_PLUGINS_AUTORELOAD: "true"
+      ND_AGENTS: "bliss,deezer,listenbrainz"
     volumes:
       - ./data:/data:Z
       - ${MUSIC_LIBRARY_PATH}:/music:ro,Z
