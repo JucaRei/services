@@ -11,11 +11,21 @@ services:
     environment:
       - TZ=America/Sao_Paulo
       - PORT=8110
-      - BRIDGE_VERSION=0.3.0
+      - BRIDGE_VERSION=0.4.0
       - BLISS_DB=/data/bliss.json
       - NAVIDROME_DB=/navidrome/navidrome.db
       - LIBRARY_ROOT=/music
       - RESCAN_INTERVAL=1800
+      # Similaridade/ranking
+      - STD_FLOOR=0.1
+      - MAX_PER_ARTIST=2
+      - PLAY_WEIGHT=0.25
+      # Playlist semanal (ND_USER/ND_PASSWORD são acrescentados na player,
+      # fora do repo; sem eles a playlist fica desativada)
+      - ND_BASE_URL=http://127.0.0.1:4533
+      - PLAYLIST_NAME=Sonic Mix da Semana
+      - PLAYLIST_INTERVAL_MINUTES=10080
+      - PLAYLIST_SIZE=25
     volumes:
       - /mnt/hd1/Music/library:/music:ro
       - ./data:/data

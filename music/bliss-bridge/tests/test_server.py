@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 
 
-def _make_mock(base: Path):
+def _make_mock(base: Path, plays=None):
     """Create a tiny navidrome.db + bliss.json with known geometry."""
     db_path = base / "navidrome.db"
     if db_path.exists():
@@ -25,20 +25,27 @@ def _make_mock(base: Path):
     con.execute(
         "CREATE TABLE media_file (id TEXT PRIMARY KEY, path TEXT, title TEXT,"
         " artist TEXT, album TEXT, artist_id TEXT, album_id TEXT,"
-        " missing INTEGER DEFAULT 0)"
+        " duration REAL, missing INTEGER DEFAULT 0)"
+    )
+    con.execute(
+        "CREATE TABLE annotation (user_id TEXT, item_id TEXT, item_type TEXT,"
+        " play_count INTEGER)"
     )
     con.execute("CREATE TABLE artist (id TEXT PRIMARY KEY, name TEXT)")
     rows = [
-        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1", "al1"),
-        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1", "al1"),
-        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Other", "ar2", "al2"),
-        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3", "al3"),
+        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1", "al1", 200.0),
+        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1", "al1", 210.0),
+        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Other", "ar2", "al2", 190.0),
+        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3", "al3", 230.0),
         # Duplicate of id1 (same title+artist, different file): must be deduped.
-        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1", "al4"),
+        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1", "al4", 205.0),
     ]
     con.executemany(
-        "INSERT INTO media_file (id,path,title,artist,album,artist_id,album_id)"
-        " VALUES (?,?,?,?,?,?,?)", rows)
+        "INSERT INTO media_file (id,path,title,artist,album,artist_id,album_id,duration)"
+        " VALUES (?,?,?,?,?,?,?,?)", rows)
+    con.executemany(
+        "INSERT INTO annotation VALUES (?,?,?,?)",
+        [("user", tid, "media_file", count) for tid, count in (plays or {}).items()])
     con.executemany("INSERT INTO artist VALUES (?,?)",
                     [("ar1", "A"), ("ar2", "B"), ("ar3", "C")])
     con.commit()
@@ -130,6 +137,42 @@ def test_album_tracks_excludes_album_and_dupes():
         assert ids[0] == "id3"
         out, err = server.album_tracks(index, "nope", 5)
         assert out is None and err
+
+
+def test_std_floor_clamps_near_constant_dims():
+    vectors = [[0.0, 0.0], [1.0, 0.04]]  # dim 1 has std 0.02
+    server.STD_FLOOR = 0.1
+    out = server._zscore_and_normalise(vectors)
+    assert abs(out[0][1]) < 0.3, out
+    server.STD_FLOOR = 0.0  # old behaviour: noise gets amplified
+    out = server._zscore_and_normalise(vectors)
+    assert abs(out[0][1]) > 0.6, out
+    server.STD_FLOOR = 0.1
+
+
+def test_diverse_caps_per_artist_then_tops_up():
+    server.MAX_PER_ARTIST = 2
+    tracks = [{"id": f"a{i}", "title": f"T{i}", "artist": "A", "artist_id": "arA"}
+              for i in range(4)]
+    tracks.append({"id": "b", "title": "B", "artist": "B", "artist_id": "arB"})
+    scored = [(1.0 - i * 0.1, 1.0 - i * 0.1, t) for i, t in enumerate(tracks)]
+    picked = server._diverse(scored, 4)
+    ids = [t["id"] for t in picked]
+    assert ids == ["a0", "a1", "b", "a2"], ids
+    server.MAX_PER_ARTIST = 2
+
+
+def test_play_count_boost_reorders():
+    server.PLAY_WEIGHT = 2.0
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp), plays={"id3": 50})
+        index = server.build_index()
+        assert index.max_play == 50
+        out, err = server.similar_tracks(index, "id1", 3)
+        assert err is None
+        assert out[0]["item_id"] == "id3", out
+        assert out[0]["duration"] == 190.0
+    server.PLAY_WEIGHT = 0.25
 
 
 def test_artist_top_tracks():

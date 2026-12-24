@@ -596,6 +596,34 @@ por timeout de TLS.
     (Coldplay, 2026-12-22; `sanitize_metadata` no hook); library atual
     confirmada: 54 `.opus` = Amaranthe 15 + Beast in Black 13 + Coldplay 11
     + Within Temptation 15. Não há peer M4A novo necessário.
+- [x] **bliss-bridge v0.4.0 / plugin 0.1.3 — re-análise + Fase de ideias (2026-12-23)**:
+  - **Re-análise** (evidência): diversidade fraca (6/10 do mesmo artista no
+    Instant Mix), 4/23 dims quase constantes (std 0,025–0,04), coluna
+    `genre` vazia (gênero vive no `tags` jsonb), 1 duplicata ("Faster" ×2).
+  - **Média de 2 janelas (analyzer v3, `DB_VERSION=3`)**: features = média
+    das análises de 2 janelas de 60 s (45–105 s e 105–165 s); janelas curtas
+    caem para a anterior ou para excerto completo desde 0 s. Scan em
+    **2 workers** (`BLISS_WORKERS`, mpsc+Mutex) — 55 faixas em **240 s**.
+    Validado nativo x86 (30 s/100 s/200 s) e na `player` (reanálise 51/55,
+    4 unchanged, 0 falhas).
+  - **Ranking**: `STD_FLOOR=0.1` (dims quase constantes não amplificam
+    ruído), `MAX_PER_ARTIST=2` (diversidade: 1ª passada limita por artista,
+    2ª passada completa; validado: 4 WT + 2/2/2), `PLAY_WEIGHT=0.25`
+    (reforço log por `annotation.play_count`; play counts entram no índice).
+  - **`duration`** no payload (`SongRef.Duration` no plugin) — validado
+    (302.29 s etc.).
+  - **requiredHosts restrito a `127.0.0.1`** (era `*`): conferido no código
+    do Navidrome (IP explícito passa no `checkPrivateDial`) e validado E2E.
+  - **Playlist "Sonic Mix da Semana"** (herança do sonic-bridge, sem
+    librosa): thread no server.py gera/atualiza playlist via Subsonic API
+    (token auth) a cada 7 dias (1ª rodada ~2 min pós-boot; índice vazio →
+    retry em 5 min). Credenciais (`ND_USER`/`ND_PASSWORD`) só no compose da
+    player (fora do repo — guard no sed procura `- ND_PASSWORD=`, não o
+    comentário). Validado: playlist criada com 25 faixas (seed: Endlessly –
+    Amaranthe); `getPlaylists` mostra `Sonic Mix da Semana (25)`.
+  - Testes **12/12** (+ std floor, diversidade, play boost); build limpo
+    (0 warnings). Deploy: imagem 87e1c722596b, plugin `bliss 0.1.3 true`,
+    `sonicSimilarity` anunciado, `getSimilarSongs2` com nova ordem diversa.
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

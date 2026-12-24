@@ -91,11 +91,42 @@ podman restart navidrome                                  # recarrega agentes (N
   (padrão 1800 s) ou **sob demanda** com
   `podman kill -s HUP bliss-bridge` — o SIGHUP dispara um scan imediato e o
   índice é recarregado no próximo request.
+- **Scan em paralelo**: 2 workers (`BLISS_WORKERS`, padrão 2) — ~2× mais
+  rápido em reanálises completas.
 - **Arquivos corrompidos**: após 5 falhas consecutivas (mesmo mtime+size),
   o `bliss-scan` só re-tenta depois de 7 dias (ou se o arquivo mudar).
 - **`/health`** retorna também `version`, `last_scan_at` (mtime do
   `bliss.json`) e `now` — útil para monitoramento externo.
 - **Limites**: `mem_limit: 300m` e healthcheck próprio no compose.
+
+### Ranking (env knobs, defaults no compose)
+
+| Env | Default | Efeito |
+| --- | --- | --- |
+| `STD_FLOOR` | `0.1` | Piso do z-score: dims quase constantes (std baixo) não amplificam ruído |
+| `MAX_PER_ARTIST` | `2` | Máx. de faixas por artista nas listas "similar" (2ª passada completa o restante) |
+| `PLAY_WEIGHT` | `0.25` | Reforço no ranking p/ faixas tocadas (`annotation.play_count`, escala log; `0` desativa) |
+
+### Playlist "Sonic Mix da Semana"
+
+A cada `PLAYLIST_INTERVAL_MINUTES` (padrão 7 dias; primeira rodada ~2 min
+após o boot) o bridge cria/atualiza a playlist `PLAYLIST_NAME` no Navidrome
+via Subsonic API (token auth): seed aleatório + similares (com diversidade
+de artista). **Credenciais ficam na LXC** — na player, acrescente ao
+`/opt/bliss-bridge/docker-compose.yaml` (fora do repo):
+
+```yaml
+      - ND_USER=juca
+      - ND_PASSWORD=<senha do Navidrome>
+```
+
+Sem `ND_USER`/`ND_PASSWORD` a playlist fica desativada (log avisa).
+Geração manual (validação):
+
+```sh
+podman exec bliss-bridge python3 -c \
+  "import server; server.generate_weekly_playlist()"
+```
 - **⚠️ Trocando o `.ndp`**: o watcher do Navidrome recarrega o WASM, mas o
   plugin volta como `ENABLED=false` (e `sonicSimilarity` some da lista de
   extensões, pois o anúncio é fixado no boot). Depois de atualizar
@@ -134,10 +165,12 @@ Na UI do Navidrome: menu de uma música → **Instant Mix** deve usar o agente
   features = **23 dimensões** (MFCC/espectro/chroma/tempo); distância por
   cosseno sobre features z-scored ao longo da biblioteca (mesma receita do
   antigo sonic-bridge lite).
-- **Extrato deslocado (v2)**: 120 s a partir de **45 s** da faixa (evita que
-  intros longas dominem a similaridade); faixas curtas (< ~55 s) caem para
-  o decodificado desde 0 s. O JSON leva `"version": 2`; bumpar `DB_VERSION`
-  no `bliss-scan` invalida as features e força reanálise.
+- **Extrato v3 — média de 2 janelas**: features = média das análises de
+  **2 janelas de 60 s** (45–105 s e 105–165 s) — nenhuma seção domina;
+  faixas curtas caem para a janela anterior ou para o excerto completo
+  desde 0 s. O JSON leva `"version": 3`; bumpar `DB_VERSION` no
+  `bliss-scan` invalida as features e força reanálise.
+- **Formatos**: opus, flac, mp3, m4a, ogg, wav, aif/aiff, wma, wv, ape.
 - **Álbum / Top songs**: `SimilarSongsByAlbum` usa o centroide do álbum
   (média vetorial das faixas) para ranquear faixas fora do álbum;
   `GetArtistTopSongs` devolve as faixas do próprio artista ordenadas pela

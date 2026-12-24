@@ -37,6 +37,7 @@ type trackResponse struct {
 	Title      string  `json:"title"`
 	Author     string  `json:"author"`
 	Album      string  `json:"album"`
+	Duration   float64 `json:"duration"`
 	Distance   float64 `json:"distance"`
 	Similarity float64 `json:"similarity"`
 }
@@ -101,10 +102,11 @@ func toSongRefs(tracks []trackResponse) []metadata.SongRef {
 			continue
 		}
 		songs = append(songs, metadata.SongRef{
-			ID:     track.ItemID,
-			Name:   track.Title,
-			Artist: track.Author,
-			Album:  track.Album,
+			ID:       track.ItemID,
+			Name:     track.Title,
+			Artist:   track.Author,
+			Album:    track.Album,
+			Duration: float32(track.Duration),
 		})
 	}
 	return songs
@@ -242,10 +244,11 @@ func (p *blissPlugin) GetSonicSimilarTracks(input sonicsimilarity.GetSonicSimila
 	for _, track := range tracks {
 		matches = append(matches, sonicsimilarity.SonicMatch{
 			Song: metadata.SongRef{
-				ID:     track.ItemID,
-				Name:   track.Title,
-				Artist: track.Author,
-				Album:  track.Album,
+				ID:       track.ItemID,
+				Name:     track.Title,
+				Artist:   track.Author,
+				Album:    track.Album,
+				Duration: float32(track.Duration),
 			},
 			Similarity: normalizeSimilarity(track.Similarity),
 		})
@@ -281,10 +284,11 @@ func (p *blissPlugin) FindSonicPath(input sonicsimilarity.FindSonicPathRequest) 
 		}
 		matches = append(matches, sonicsimilarity.SonicMatch{
 			Song: metadata.SongRef{
-				ID:     track.ItemID,
-				Name:   track.Title,
-				Artist: track.Author,
-				Album:  track.Album,
+				ID:       track.ItemID,
+				Name:     track.Title,
+				Artist:   track.Author,
+				Album:    track.Album,
+				Duration: float32(track.Duration),
 			},
 			Similarity: similarity,
 		})
