@@ -3,10 +3,12 @@
 > Documento de handoff. Relata **o que foi feito, o estado atual verificado,
 > como reproduzir/continuar** e traz **prompts prontos para copiar** para outra
 > sessão, outro agente e outro harness (desktop, web, CLI).
-> Última verificação: **2026-12-22** (host + LXC `10.10.10.230`).
+> Última verificação: **2026-12-23/24** (host + LXC `10.10.10.230` +
+> player `10.10.10.66` + OCI).
 > Para o passo a passo operacional de cada serviço, ver
-> [`slskd/README.md`](slskd/README.md) e
-> [`droppedneedle/README.md`](droppedneedle/README.md).
+> [`slskd/README.md`](slskd/README.md),
+> [`droppedneedle/README.md`](droppedneedle/README.md) e
+> [`downtify/README.md`](downtify/README.md).
 
 ---
 
@@ -24,27 +26,39 @@
 ## 2. Arquitetura resultante
 
 ```text
-Soulseek ──► slskd (LXC 10.10.10.230, :5030/:5031/:50300)
+Soulseek ──► Gluetun (tun0 10.66.66.7, kill switch) ──► slskd (LXC 10.10.10.230, :5030/:5031)
+                ▲ túnel WireGuard aninhado, peer .7 na wg0 da OCI
                 │  baixa FLAC em /app/downloads  (= /mnt/transpeed1/Music/downloads)
                 │  hook DownloadDirectoryComplete: flac2opus.sh
                 ▼  converte NO MESMO diretório → .opus 128k VBR (valida, mv atômico)
-            DroppedNeedle (:8688)  [patch Opus]
+            DroppedNeedle (LXC player 10.10.10.66)  [patch Opus]
                 │  localiza .flac remoto → .opus local, ignora tamanho anunciado,
                 │  julga Opus 128k VBR na faixa mp3_320 da receita, importa/tagueia
                 ▼
             /data/library (= /mnt/transpeed1/Music/library) ──► Navidrome (música)
             Jellyfin: só vídeos (NanoPi/gateway, outra stack) — não escaneia música
             /app/share-temp compartilhado pelo slskd (uploads) — 112 .opus convertidos
+
+Downtify (LXC 10.10.10.230, :8000) ──► /downloads = /mnt/transpeed1/Music/library
+   SoundCloud validado; YouTube/YT Music bloqueado no IP da OCI sem cookies
 ```
 
 - `slskd` imagem Alpine própria `localhost/slskd-ffmpeg:latest` (binário
-  `linux-musl` oficial + `ffmpeg`/`ffprobe`/`jq`), `network_mode: host`,
+  `linux-musl` oficial + `ffmpeg`/`ffprobe`/`jq`), **Gluetun ativo**:
+  `network_mode: service:gluetun` (peer `10.66.66.7/32` na `wg0` da OCI;
+  web/API `5030/5031` publicadas no host, Soulseek `50300/50301` via DNAT
+  direto da OCI para `10.66.66.7`),
   `SLSKD_CONFIG=/app/config/slskd.yml`, **sem** interpolação `${VAR}` no YAML:
   credenciais só no `.env`; chave de API do DroppedNeedle só no YAML real
   (não versionado). Schema atual: `integrations` + `transfers.upload`.
-- `DroppedNeedle` no LXC: **imagem local**
+- `DroppedNeedle` migrado para a LXC `player`: **imagem local ARM64**
   `localhost/droppedneedle:3.5.0-opus` (upstream `v3.5.0` + patch, ver §4),
-  `network_mode: host`, `userns_mode: keep-id`, `x-podman: {in_pod: false}`.
+  `network_mode: host`, `userns_mode: keep-id`, `x-podman: {in_pod: false}`
+  no procedimento original; cliente slskd em `http://10.10.10.230:5030`.
+- `Downtify 3.16.1` na LXC 230 (Podman rootless de `juca`, `network_mode:
+  host`, sem `keep-id`), `:8000` publicada via Caddy em
+  `https://downtify.home.lan`; `./data:/data:Z` local, library e `/slskd`
+  em CIFS sem `:Z`. Detalhes em [`downtify/README.md`](downtify/README.md).
 - Mídia só em `/mnt/transpeed1/Music` (CIFS, **sem** `:Z`). SQLite/cache do DN
   **só** nos diretórios locais (`config/`, `cache/`, `plugins/`, `imports/`
   com `:Z`) dentro do rootfs da LXC — nunca no CIFS.
@@ -378,6 +392,7 @@ por timeout de TLS.
       (+ `GLUETUN_*`/`WIREGUARD_*` vazios no `.env.example`), rota atual
       mantida pela `wg0` do gateway. Compose validado com `podman-compose
       config`; arquivo deployado na LXC sem recriar containers.
+      **→ Superado em 2026-12-23: Gluetun ativo (ver §14).**
 - [x] **Jellyfin = só vídeos** (NanoPi/gateway; confirmado nas notas do
       Obsidian). Não escaneia a library de música; atualizado README/NOTES.
 - [x] **Navidrome**: README criado em `music/navidrome/README.md` com o
@@ -694,7 +709,9 @@ por timeout de TLS.
 | Item | Onde está | Regra |
 | --- | --- | --- |
 | Credenciais Soulseek + login web do `slskd` | `music/slskd/.env` (LXC) `SLSKD_SLSK_*`, `SLSKD_*` | Nunca no YAML (`slskd` não interpola `${VAR}` no YAML). |
-| API key DN↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.droppedneedle` (só LXC) | Bater com a cadastrada no DN; CIDR local. |
+| API key DN↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.droppedneedle` (só LXC) | Bater com a cadastrada no DN; CIDR inclui `10.10.10.66/32` (DN) e `10.89.0.0/24` (origem via Gluetun). |
+| Chave WireGuard do Gluetun | `music/slskd/.env` (só LXC, `600`, backup `.env.pre-gluetun.bak`) | Peer `10.66.66.7/32` na `wg0` da OCI; chave privada nunca no repo/prompts. O slskd não recebe essas variáveis no ambiente. |
+| Admin Downtify | `music/downtify/admin-credentials.txt` (só LXC, `600`) | Senha inicial `admin`/`downtify` já trocada; nunca colar valor. Cookies YouTube/chaves ficam em `music/downtify/data/` (SQLite local, ignorado pelo git). |
 | Admin DN | `music/droppedneedle/admin-credentials.txt` (só LXC, `600`) | Login API: `POST /api/v3/auth/login {username,password,transport:"bearer"}` → Bearer. **Não colar valores em prompt/commit/log.** |
 | Chave de criptografia DN | `music/droppedneedle/config/data_enc.key` (só LXC) | Sem ela o banco existente não abre as credenciais salvas. Backup obrigatoriamente junto. |
 | `.env` DN | `music/droppedneedle/.env` (só LXC) | `TZ`, `MUSIC_BASE_PATH`. |
@@ -710,8 +727,15 @@ DN `http://10.10.10.230:8688`, slskd `http://10.10.10.230:5030`.
 - **Imagem DN não aparece na LXC:** dangling `<none>` de ~572 MB = builds
   interrompidos no frontend. Não insistir na LXC: buildar no host (§5).
 - **TLS/timeout em clone/fetch na LXC:** conferir MTU 1380 da `eth0`.
-- **`podman build` travando / `pasta`:** usar sempre
-  `--isolation chroot --network host` e `network_mode: host` no compose.
+- **`podman build` travando / `pasta`:** o `/dev/net/tun` do CT 230 foi
+  concedido (2026-12-23), então `pasta`/`slirp4netns` funcionam; para build
+  use sempre `--isolation chroot --network host`. O `slskd` usa Gluetun
+  (rede bridge `slskd_default`); o `downtify` segue em `network_mode: host`.
+- **Gluetun/slskd `unhealthy` ou API key recusada:** ver
+  [`slskd/README.md`](slskd/README.md) (TUN no CT, peer `.7` na OCI, DNAT
+  `50300/50301` → `10.66.66.7`, CIDR `10.89.0.0/24`).
+- **Downtify:** login admin só em `admin-credentials.txt`; YouTube bloqueado
+  pelo IP da OCI sem cookies; ver [`downtify/README.md`](downtify/README.md).
 - **Hook não roda:** `podman exec slskd ls -l /app/config/scripts/`;
   conferir `integrations` (plural) no YAML e `SLSKD_CONFIG`.
 - **Conversion não casa no locator:** nome remoto tem de terminar em
@@ -868,6 +892,41 @@ LXC 10.10.10.230) para: (1) verificar saúde de slskd e DroppedNeedle,
 (backup em ~/backups) e avise antes de qualquer passo destrutivo.
 ```
 
+### 10.8 Prompt de continuação (2026-12-23 — Downtify + Gluetun ativos)
+
+```text
+Continue o stack de música do homelab (repo services, music/NOTES.md §14
+e nota Obsidian "Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md").
+Estado verificado: slskd 0.26.2.0 healthy na LXC 230 DENTRO do Gluetun
+(peer 10.66.66.7/32 na wg0 da OCI; tun0; DNS 1.1.1.1; kill switch);
+web/API 5030/5031 publicadas na LXC; Soulseek 50300/50301 via DNAT OCI ->
+10.66.66.7; CIDR da API key droppedneedle inclui 10.10.10.66/32 e
+10.89.0.0/24; DN na LXC player (10.10.10.66) acessa http://10.10.10.230:5030.
+Downtify 3.16.1 healthy na LXC 230 (:8000, https://downtify.home.lan via
+Caddy com TLS interno); SoundCloud validado E2E e removido; YouTube/YT Music
+bloqueado pelo IP da OCI sem cookies (provider order atual
+["soundcloud","youtube-music"]); senha admin só em admin-credentials.txt na
+LXC; .metadata/ interno do Downtify na library é oculto/esperado.
+Nao ha pendencias obrigatorias. Opcionais (so se o usuario pedir):
+(1) subir cookies.txt do YouTube pela UI do Downtify (fica em /data, nunca
+    no repo) e testar download YouTube Music;
+(2) configurar slskd como fonte no Downtify (criar API key readwrite local
+    no slskd.yml com CIDR incluindo 10.89.0.0/24) e/ou integracao Navidrome;
+(3) validar/aposentar o DNAT legado do host VPN 10.10.10.23 (50300/50301 ->
+    10.10.10.230) se o Gluetun ficar definitivo;
+(4) pinar/atualizar o digest do Gluetun e revisar o teste de inbound
+    Soulseek em uso real.
+Regras: segredos so nas maquinas (nunca em prompt/doc/repo); midia em
+/mnt/transpeed1/Music sem :Z; builds Rust/TinyGo so no desktop; nao
+reiniciar lxc-net no Transpeed sem planejar a religada das LXCs.
+Rollback do Gluetun: music/slskd/README.md secao "Rollback do Gluetun"
+(backups /root/rules.v4.bak.pre-gluetun e /root/wg0.conf.bak.pre-gluetun-*
+na OCI; ~/.env.pre-gluetun.bak e ~/.slskd.yml.bak.pre-gluetun na LXC 230).
+Ao concluir, atualize music/NOTES.md e esta nota do Obsidian nos DOIS vaults
+(/media/juca/Data/Notas/Obsidian/ e ~/gdrive/workspace/Obsidian/) com
+evidencia + novo prompt, e faca commit/push.
+```
+
 ---
 
 ## 11. Registro de decisões (resumo)
@@ -888,8 +947,10 @@ LXC 10.10.10.230) para: (1) verificar saúde de slskd e DroppedNeedle,
 Publicados no Caddy existente da casa (LXC harden `10.10.10.27`, TLS
 interno, wildcard DNS `*.home.lan` já existia no Technitium):
 
-- `https://droppedneedle.home.lan` → `10.10.10.230:8688`
+- `https://droppedneedle.home.lan` → `10.10.10.66:8688`
 - `https://navidrome.home.lan` → `10.10.10.66:4533`
+- `https://downtify.home.lan` → `10.10.10.230:8000` (adicionado em
+  2026-12-23, ver §14)
 
 Validados com `curl -k` (200 nos dois; certs `internal` obtidos no log).
 Blocos versionados em `caddy/Caddyfile` (raiz do repo) e deployados em
@@ -910,10 +971,128 @@ sonic-bridge consulta ("who sounds alike?").
 
 | Peça do diagrama | Atual | Delta |
 | --- | --- | --- |
-| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan` e `navidrome.home.lan` (HTTPS interno, §12) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
-| sonic-bridge (custom) | Não existe | Futuro (custom do usuário). |
-| AudioMuse-AI | Não existe | Futuro; consumiria Navidrome/library. |
-| Downtify | Não implantado como serviço | O DN já tem sync interno (Spotify/Deemix) — avaliar antes de duplicar. |
-| Gluetun | Equivalente atual: **WireGuard `wg0` da OCI/gateway** (o slskd sai pelo túnel, DNAT 50300/50301) — é a rota preferida do usuário hoje | Serviço `gluetun` **preparado e comentado** no `music/slskd/docker-compose.yaml` (+ vars `GLUETUN_*`/`WIREGUARD_*` no `.env.example`, sem chaves reais). Para trocar: descomentar o bloco + `network_mode: service:gluetun` no slskd. Ressalva: exige `NET_ADMIN`+`/dev/net/tun` (LXC unprivileged pode não conceder). |
+| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan`, `navidrome.home.lan` e `downtify.home.lan` (HTTPS interno, §§12/14) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
+| sonic-bridge (custom) | Aposentado (o bliss-bridge + plugin Navidrome `bliss` cobrem similaridade/playlists; `music/sonic-bridge` permanece como histórico) | Futuro/legado. |
+| AudioMuse-AI | Não existe (descartado por exigir ~8 GB RAM; substituído por bliss-bridge) | Futuro só se mudar hardware. |
+| Downtify | **Em produção** na LXC 230 (`:8000`, `https://downtify.home.lan`, imagem `3.16.1`): SoundCloud validado E2E; YouTube/YT Music bloqueado por bot-check do IP da OCI sem cookies; library direto em `/mnt/transpeed1/Music/library` (§14) | Cookies YouTube via UI são opcionais; integração slskd/Navidrome não configurada. |
+| Gluetun | **Ativo** na LXC 230: `gluetun` com `NET_ADMIN`+`/dev/net/tun`, `tun0` peer `10.66.66.7/32` na `wg0` da OCI; kill switch; slskd em `network_mode: service:gluetun`; web/API `5030/5031` na LXC e Soulseek `50300/50301` via DNAT OCI→`10.66.66.7`; DNS `1.1.1.1` pelo túnel (§14 e `music/slskd/README.md`) | Rollback: restaurar backups OCI (`rules.v4`/`wg0.conf`) e voltar slskd para host network. DNAT antigo do host VPN (`10.10.10.23`) preservado como legado. |
 | Jellyfin escaneando música | **Não** — Jellyfin é só vídeos (NanoPi R3S/gateway, CIFS/NFS de filmes/séries/animes, ver Obsidian `Linux/Openwrt/Machines/NanoPi R3S/Docker Composes/Jellyfin.md`) | Decisão do usuário (2026-12-22): Jellyfin só vídeos; música via Navidrome. |
-| Navidrome | A instalar na **LXC Alma do Transpeed** (§7, `music/navidrome/README.md`) | Pendente do usuário. |
+| Navidrome | **Em produção** na LXC `player` (`10.10.10.66:4533`, DNAT do host, admin `juca`; ver Obsidian e `music/navidrome/README.md`), com plugin `bliss` 0.1.3 e bliss-bridge v0.4.1 | Plugin/playlist semanal validados; ver nota Obsidian para detalhes. |
+
+---
+
+## 14. Downtify + Gluetun ativo na LXC 230 (2026-12-23/24)
+
+Pedido do usuário: “acredito que o downtify e o glueton comentado” — ou
+seja, implantar o **Downtify** e **habilitar o Gluetun** que estava
+comentado no compose do `slskd`. Ambos concluídos e validados; tudo o que é
+segredo ficou somente nas máquinas.
+
+### 14.1 `/dev/net/tun` no CT 230 (Proxmox `soyoz`)
+
+- Backup `/root/ct230.conf.bak.pre-tun`.
+- Adicionado em `/etc/pve/lxc/230.conf`:
+  `lxc.cgroup2.devices.allow: c 10:200 rwm` e
+  `lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file 0 0`.
+- `pct reboot 230`; `/dev/net/tun` passou a existir no CT
+  (`crw-rw-rw- 1 nobody nobody 10,200`); `slirp4netns` instalado via
+  `apk add` e `pasta`/`slirp4netns` validados (antes era o que impedia rede
+  bridge/port publishing do Podman rootless).
+
+### 14.2 Gluetun ativo (kill switch do slskd)
+
+- Repo (`music/slskd/docker-compose.yaml`): serviço `gluetun` habilitado,
+  imagem `docker.io/qmcgaw/gluetun:latest@sha256:6de0e8b9...` (índice
+  multiarch; digest local da imagem puxada em 2026-12-23),
+  `cap_add: [NET_ADMIN]`, `devices: /dev/net/tun`, portas `5030:5030` e
+  `5031:5031`, `FIREWALL_INPUT_PORTS=5030,5031`,
+  `FIREWALL_VPN_INPUT_PORTS=50300,50301`, healthcheck `wget` no
+  `127.0.0.1:9999`. `slskd` com `depends_on: [gluetun]`,
+  `network_mode: service:gluetun` e **sem `env_file`** (só recebe
+  credenciais SLSKD, `TZ` e `MUSIC_BASE_PATH`; a chave WireGuard não entra no
+  ambiente do slskd). `x-podman: {in_pod: false}` preservado.
+- `.env` do slskd na LXC (600, backup `~/.env.pre-gluetun.bak`):
+  `GLUETUN_VPN_SERVICE_PROVIDER=custom`, `GLUETUN_VPN_TYPE=wireguard`,
+  `WIREGUARD_PRIVATE_KEY` (gerada na LXC; **nunca** no repo), chave pública
+  do servidor OCI (mesma de `oracle-gateway/gerar_peers_OCI.sh`),
+  `WIREGUARD_ADDRESSES=10.66.66.7/32`, endpoint OCI `155.181.176.184:51820`,
+  `WIREGUARD_DNS=1.1.1.1`. `.env.example` atualizado com placeholders;
+  `config/slskd.yml.example` atualizado com o CIDR novo.
+- OCI (`ubuntu@155.181.176.184`): peer `10.66.66.7/32` adicionado à `wg0`
+  (backup `/root/wg0.conf.bak.pre-gluetun-*`; aplicado com `wg syncconf`, sem
+  derrubar peers). `netfilter-persistent`/iptables: `PREROUTING` (nat)
+  `tcp 50300:50301` → DNAT `10.66.66.7` (antes `10.66.66.2`) e `FORWARD`
+  `ACCEPT -d 10.66.66.7/32 -p tcp --dport 50300:50301`; backup
+  `/root/rules.v4.bak.pre-gluetun`; `netfilter-persistent save` conferido em
+  `/etc/iptables/rules.v4`. O DNAT antigo do host VPN `10.10.10.23` →
+  `10.10.10.230` ficou legado/ignorado (preservado para rollback).
+- Config real do `slskd` na LXC: backup `~/.slskd.yml.bak.pre-gluetun`;
+  `web.authentication.api_keys.droppedneedle.cidr` passou a
+  `127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24`. Motivo: com o slskd
+  no netns do Gluetun, chamadas à porta publicada chegam com origem na rede
+  podman do Gluetun (visto `10.89.0.3` antes; após recriar o gluetun ele
+  passou a `10.89.0.5` — por isso o CIDR é `/24`, não `/32`). Antes o DN
+  apanhava `401/Unauthorized` no log.
+- Topologia: túnel WireGuard **aninhado** — `Gluetun (tun0 10.66.66.7)` →
+  rota padrão da LXC (`10.10.10.23`) → endpoint público da OCI → `wg0` da
+  OCI (peer `.7`) → Internet. MTU discovery do Gluetun ajusta `tun0` para
+  1320 (sem `NET_RAW`, aviso benigno); sem necessidade de MSS clamp manual.
+- Validação real: `gluetun` e `slskd` `healthy`; `podman exec gluetun cat
+  /tmp/gluetun/ip` → `155.181.176.184` (IP público da OCI); `ip route` dentro
+  do netns mostra default via `tun0`; `wget https://api.ipify.org` dentro do
+  slskd → IP da OCI; DNS do slskd resolvido por `127.0.0.1` (DNS interno do
+  Gluetun); `/health` do slskd `Healthy` em `127.0.0.1:5030` e
+  `10.10.10.230:5030`; logs do slskd “Connected to the Soulseek server”/
+  “Logged in ... as juca800” (aparece um `TimeoutException` não fatal em
+  `RefreshUserStatistics` pós-login; conexão e saúde permanecem OK);
+  conexão TCP externa para `155.181.176.184:50300` completou handshake
+  (DNAT → `.7` → `tun0` → slskd) antes e depois de recriar com a imagem
+  pinada. Após a recriação, `podman exec slskd env` confirmou 0 variáveis
+  `WIREGUARD_*` no slskd e o `gluetun` passou a usar eth0 `10.89.0.5`
+  (coberto pelo CIDR `/24`).
+- Autostart/cron na LXC 230: `/etc/local.d/music-stack.start` garante
+  `/run/user/1000`, sobe `gluetun`+`slskd` e `downtify`; crontab do `juca`:
+  `*/2 * * * * XDG_RUNTIME_DIR=/run/user/1000 podman healthcheck run gluetun
+  slskd downtify >/dev/null 2>&1`.
+- Rollback documentado em `music/slskd/README.md` (restaurar
+  `rules.v4.bak.pre-gluetun`/`wg0.conf.bak.pre-gluetun-*` na OCI e voltar
+  `slskd` a `network_mode: host`; DNAT legado do host VPN continua ativo).
+
+### 14.3 Downtify 3.16.1 implantado
+
+- Novo serviço no repo em `music/downtify/`:
+  `docker-compose.yaml`, `.env.example`, `README.md`, `data/.gitkeep`;
+  `.gitignore` ignora `music/downtify/.env`, `admin-credentials.txt` e
+  `data/*` (menos `.gitkeep`).
+- Na LXC 230: imagem `ghcr.io/henriquesebastiao/downtify:3.16.1`,
+  `network_mode: host`, `:8000`, sem `keep-id` (root do container rootless
+  mapeia para `juca` no host), `./data:/data:Z` local e binds CIFS sem `:Z`
+  (`.../library:/downloads` e `.../downloads:/slskd`). Segredos/estado
+  (SQLite, settings, cookies, yt-dlp) ficam em `./data` no rootfs da LXC.
+- Healthcheck definido no compose via Python `urllib` em `/api/health`
+  (a imagem 3.16.1 não traz HEALTHCHECK próprio); validado com `podman
+  healthcheck run downtify`.
+- Senha admin inicial `admin`/`downtify` trocada; a credencial nova está só
+  em `~/workspace/lab/services/music/downtify/admin-credentials.txt` (600) na
+  LXC. **Nunca** colar em repo/docs/prompts.
+- Caddy do gateway (`10.10.10.27`): bloco `downtify.home.lan` adicionado em
+  `caddy/Caddyfile` (`reverse_proxy 10.10.10.230:8000`, `tls internal`,
+  `crowdsec_protect`), copiado para o harden, `caddy validate`/`reload` OK.
+  Validado HTTPS com SNI/Host corretos: `/api/health` 200 e
+  `POST /api/auth/login` 200 (`signed_in: true`).
+- Provider SoundCloud validado E2E: faixa real baixada em
+  `library/Kevin MacLeod/...` (ffprobe 120,6 s, ~321 kbps, tags OK), depois
+  removida via API com fila e diretórios vazios limpos. Provider order
+  persistida: `["soundcloud","youtube-music"]`.
+- YouTube/YouTube Music seguem bloqueados pelo IP da OCI com “Sign in to
+  confirm you're not a bot” (testados clientes/cookies ausentes). Para usar,
+  subir `cookies.txt` pela UI (**Settings → YouTube cookies**), que fica em
+  `./data`, nunca no repo.
+- A library ganhou `.metadata/` (metadados/imagens de artista internos do
+  Downtify); é diretório oculto e não é música — apenas observar se o
+  Navidrome o ignora como esperado.
+- Integrações opcionais não configuradas: slskd como fonte no Downtify (exige
+  API key readwrite local com CIDR `10.89.0.0/24`) e integração Navidrome.
+- **Pendências obrigatórias:** nenhuma. Opcionais: cookies YouTube/teste
+  YouTube Music, integrações Downtify (slskd/Navidrome), revisão do DNAT
+  legado e acompanhamento do inbound real do Soulseek.

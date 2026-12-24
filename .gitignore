@@ -65,6 +65,10 @@ music/droppedneedle/imports/*
 !music/droppedneedle/imports/.gitkeep
 music/navidrome/.env
 music/navidrome/data/
+music/downtify/.env
+music/downtify/admin-credentials.txt
+music/downtify/data/*
+!music/downtify/data/.gitkeep
 music/sonic-bridge/fingerprints.db*
 music/bliss-bridge/analyzer/target/
 music/bliss-bridge/data/

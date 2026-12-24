@@ -14,18 +14,22 @@ services:
     image: localhost/slskd-ffmpeg:latest
     container_name: slskd
     restart: unless-stopped
-    # network_mode host evita o `pasta` do Podman rootless, que trava
-    # dentro deste LXC unprivileged; o slskd escuta direto em 5030/5031/50300.
-    network_mode: host
-    # ALTERNATIVA FUTURA (hoje NÃO usada): rotear a rede do slskd pelo
-    # Gluetun abaixo em vez da rota atual (`wg0` da OCI no gateway). Para
-    # habilitar: descomentar o serviço `gluetun`, trocar esta linha por
-    # `network_mode: service:gluetun` e descomentar os ports do gluetun.
-    # network_mode: service:gluetun
+    # Kill switch do slskd: compartilha o namespace de rede do Gluetun, que
+    # só libera saída pelo túnel WireGuard (tun0). As portas publicadas
+    # (web/API 5030/5031) ficam no serviço gluetun abaixo.
+    depends_on:
+      - gluetun
+    network_mode: service:gluetun
     userns_mode: keep-id
-    env_file:
-      - .env
+    # Sem env_file: o .env também guarda a chave WireGuard do Gluetun, que
+    # não deve ser exposta ao slskd. Só o necessário é repassado abaixo.
     environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - MUSIC_BASE_PATH=${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}
+      - SLSKD_SLSK_USERNAME=${SLSKD_SLSK_USERNAME}
+      - SLSKD_SLSK_PASSWORD=${SLSKD_SLSK_PASSWORD}
+      - SLSKD_USERNAME=${SLSKD_USERNAME}
+      - SLSKD_PASSWORD=${SLSKD_PASSWORD}
       - SLSKD_APP_DIR=/app
       - SLSKD_CONFIG=/app/config/slskd.yml
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
@@ -45,36 +49,49 @@ services:
       - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/library:/app/library
 
   # ---------------------------------------------------------------------------
-  # Gluetun — OPCIONAL E DESABILITADO (comentado de propósito).
+  # Gluetun — rota WireGuard do slskd (peer 10.66.66.7 na wg0 da OCI).
   #
-  # Hoje a saída Soulseek do slskd vai pela rota do gateway OCI (`wg0`,
-  # 10.10.10.23): é a forma preferida nesta casa. Este serviço fica aqui
-  # só para, se um dia a decisão mudar, bastar descomentar este bloco,
-  # descomentar `network_mode: service:gluetun` no slskd acima e preencher
-  # as variáveis `GLUETUN_*`/`WIREGUARD_*` no `.env` (nunca via compose).
+  # O slskd compartilha o netns deste container (network_mode: service:gluetun)
+  # e só sai pelo túnel (kill switch do próprio Gluetun). O tráfego do túnel
+  # do Gluetun é encapsulado na rota atual da LXC (10.10.10.23 -> wg0 -> OCI),
+  # por isso o peer 10.66.66.7 existe na wg0 da OCI.
   #
-  # Atenção LXC unprivileged/rootless: o Gluetun precisa de NET_ADMIN e de
-  # `/dev/net/tun`; se o LXC não conceder os dois, ele não sobe — nesse
-  # caso a rota pelo gateway (`wg0`) continua sendo o caminho suportado.
+  # Portas:
+  # - 5030/5031 (web/API): publicadas no host da LXC para Caddy/DN/Downtify.
+  # - 50300/50301 (Soulseek): DNAT da OCI direto para 10.66.66.7 (tun0),
+  #   liberadas em FIREWALL_VPN_INPUT_PORTS; não são publicadas na LXC.
+  #
+  # Pré-requisitos no host Proxmox: /dev/net/tun concedido ao CT 230
+  # (lxc.cgroup2.devices.allow c 10:200 rwm + lxc.mount.entry /dev/net/tun).
+  # Variáveis sensíveis (WIREGUARD_PRIVATE_KEY) ficam só no .env da LXC.
   # ---------------------------------------------------------------------------
-  # gluetun:
-  #   image: qmcgaw/gluetun:latest
-  #   container_name: gluetun
-  #   restart: unless-stopped
-  #   cap_add:
-  #     - NET_ADMIN
-  #   devices:
-  #     - /dev/net/tun:/dev/net/tun
-  #   environment:
-  #     - VPN_SERVICE_PROVIDER=${GLUETUN_VPN_SERVICE_PROVIDER:-custom}
-  #     - VPN_TYPE=${GLUETUN_VPN_TYPE:-wireguard}
-  #     - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
-  #     - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
-  #     - WIREGUARD_ENDPOINT_IP=${WIREGUARD_ENDPOINT_IP}
-  #     - WIREGUARD_ENDPOINT_PORT=${WIREGUARD_ENDPOINT_PORT:-51820}
-  #     - WIREGUARD_DNS=${WIREGUARD_DNS:-10.10.10.1}
-  #     - TZ=${TZ:-America/Sao_Paulo}
-  #   ports:
-  #     - 5030:5030
-  #     - 5031:5031
-  #     - 50300:50300
+  gluetun:
+    # Digest da imagem indexada em 2026-12-23 (x86_64/arm64 etc.).
+    image: docker.io/qmcgaw/gluetun:latest@sha256:6de0e8b9654e44b83eb74b78777b5d8acd05d157362bdd990086745a7412a468
+    container_name: gluetun
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - 5030:5030
+      - 5031:5031
+    environment:
+      - VPN_SERVICE_PROVIDER=${GLUETUN_VPN_SERVICE_PROVIDER:-custom}
+      - VPN_TYPE=${GLUETUN_VPN_TYPE:-wireguard}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
+      - WIREGUARD_PUBLIC_KEY=${WIREGUARD_PUBLIC_KEY}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+      - WIREGUARD_ENDPOINT_IP=${WIREGUARD_ENDPOINT_IP}
+      - WIREGUARD_ENDPOINT_PORT=${WIREGUARD_ENDPOINT_PORT:-51820}
+      - WIREGUARD_DNS=${WIREGUARD_DNS:-1.1.1.1}
+      - FIREWALL_INPUT_PORTS=5030,5031
+      - FIREWALL_VPN_INPUT_PORTS=50300,50301
+      - TZ=${TZ:-America/Sao_Paulo}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9999/"]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      retries: 3

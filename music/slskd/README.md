@@ -2,7 +2,8 @@
 
 Componente de download do fluxo de música self-hosted: o `slskd` roda no LXC
 `10.10.10.230` (Proxmox `soyoz`), com Podman rootless, e sai para a rede
-Soulseek exclusivamente pelo túnel WireGuard da OCI (`155.181.176.184`).
+Soulseek exclusivamente pelo túnel WireGuard do **Gluetun** (peer dedicado
+`10.66.66.7/32` na `wg0` da OCI `155.181.176.184`).
 Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
 `.flac` para `.opus` (128k VBR) no mesmo diretório de `downloads`; o
 DroppedNeedle importa e tagueia o `.opus` em
@@ -10,12 +11,12 @@ DroppedNeedle importa e tagueia o `.opus` em
 música. O Jellyfin desta casa é **só p/ vídeos** (NanoPi/gateway, shares de
 filmes/séries/animes) — não escaneia a library de música.
 
-> Equivalente, neste homelab, ao bloco `slskd + Gluetun` do fluxo de
-> referência (DroppedNeedle / sonic-bridge / Navidrome / Jellyfin): o
-> isolamento de rede é feito pelo túnel WireGuard do gateway OCI em vez do
-> Gluetun. O DroppedNeedle está integrado na mesma LXC (`10.10.10.230`) via
-> API web/API v0 do `slskd` (`:5030`), usando a pasta `library` como raiz
-> gerenciada. Veja `../droppedneedle/README.md`.
+> Implementa o bloco `slskd + Gluetun` do diagrama de referência: o
+> `Gluetun` roda ao lado do `slskd` na LXC 230, e o `slskd` compartilha o
+> namespace de rede dele (`network_mode: service:gluetun`) — o kill switch e
+> a rota WireGuard são do Gluetun. O DroppedNeedle (na LXC `player`,
+> `10.10.10.66`) consome a API do slskd em `http://10.10.10.230:5030`, usando
+> a pasta `library` como raiz gerenciada. Veja `../droppedneedle/README.md`.
 >
 > O fluxo FLAC → Opus é aceito na importação automática do DroppedNeedle
 > (patch `../droppedneedle/patches/opus-import.patch`): o `.opus` fica em
@@ -28,9 +29,16 @@ filmes/séries/animes) — não escaneia a library de música.
 
 - **LXC:** Alpine unprivileged `10.10.10.230`, usuário `juca` (UID `1000`).
 - **Podman rootless:** driver `vfs`, `BUILDAH_ISOLATION=chroot`; `/run/user/1000` persistido via OpenRC.
-- **Rede:** tráfego roteado pela `wg0` do gateway OCI (`10.10.10.23`). Na
-  OCI, `DNAT` das portas TCP `50300` e `50301` para `10.10.10.230`. Interface
-  web em `:5030`.
+- **Rede:** `gluetun` e `slskd` sobem no projeto `slskd` (rede bridge
+  `slskd_default`, `10.89.0.0/24`). O `gluetun` cria `tun0` (`10.66.66.7/32`)
+  e mantém firewall default DROP (kill switch); o `slskd` compartilha esse
+  netns. O tráfego externo do túnel sai pela rota padrão da LXC (gateway
+  `10.10.10.23`) até o endpoint público da OCI, onde o peer `10.66.66.7/32`
+  está autorizado na `wg0`.
+- **Portas:** `5030/5031` (web/API) são publicadas pelo Gluetun na LXC
+  (`FIREWALL_INPUT_PORTS=5030,5031`). `50300/50301` (Soulseek) não são
+  publicadas na LXC: a OCI faz `DNAT` direto para `10.66.66.7` (entrada via
+  `tun0`, liberada por `FIREWALL_VPN_INPUT_PORTS=50300,50301`).
 - **Armazenamento:** `/mnt/transpeed1/Music` (atenção: `Music`, **sem `s`**).
   O diretório é montado via CIFS/Samba no Proxmox `soyoz`
   (`uid=101000,gid=101000`) e repassado ao LXC via bind mount (`mp0`).
@@ -38,18 +46,23 @@ filmes/séries/animes) — não escaneia a library de música.
   - Apenas os diretórios locais (`./config`, `./data`) usam `:Z`.
 
 ```text
-Soulseek <-> wg0 (OCI) <-> LXC 10.10.10.230:50300/50301
-                                  │
-                                  ├─ web/API :5030
-                                  ├─ /mnt/transpeed1/Music/downloads
-                                  │       └─ hook flac2opus.sh (FLAC -> Opus 128k VBR in-place)
-                                  ├─ /mnt/transpeed1/Music/share-temp
-                                  └─ /mnt/transpeed1/Music/library
-                                               │
-                                     DroppedNeedle (import .opus)
-                                               │
-                                     Navidrome (música)
-                                               Jellyfin: só vídeos, outra stack
+Soulseek (50300/50301)
+    ▲   │
+    │   ▼  DNAT OCI:50300-50301 -> 10.66.66.7 (tun0)
+wg0 OCI (peer 10.66.66.7/32) ◄── Gluetun (netns compartilhado com slskd)
+    │                              LXC 10.10.10.230
+    │                              ├─ 5030/5031 web/API (publicadas na LXC)
+    │                              ├─ TUN: /dev/net/tun concedido no CT 230
+    │                              ├─ /mnt/transpeed1/Music/downloads
+    │                              │       └─ hook flac2opus.sh (FLAC -> Opus 128k VBR)
+    │                              ├─ /mnt/transpeed1/Music/share-temp
+    │                              └─ /mnt/transpeed1/Music/library
+    │                                           ▲
+    └─ retorno do túnel pela rota padrão      DroppedNeedle (LXC player 10.10.10.66)
+       da LXC via 10.10.10.23                  importa .opus / tagueia
+                                                        │
+                                                Navidrome (música)
+                                                        Jellyfin: só vídeos, outra stack
 ```
 
 ---
@@ -60,9 +73,9 @@ Soulseek <-> wg0 (OCI) <-> LXC 10.10.10.230:50300/50301
 | --- | --- |
 | `Containerfile` | Imagem Alpine multi-stage: baixa o release oficial `linux-musl` do `slskd` (`SLSKD_VERSION`, `SLSKD_ARCH`) — a imagem oficial `slskd/slskd` usa binário glibc cujo SQLite exige `fcntl64`, ausente no `gcompat` do Alpine — e instala `ffmpeg`, `jq`, `libgcc`, `libstdc++`, `tini` e `tzdata`. Define `SLSKD_APP_DIR=/app` e os demais `ENV`. |
 | `entrypoint.sh` | Cria os diretórios dos binds (que ocultam os da imagem) antes de executar `./slskd`. |
-| `docker-compose.yaml` | Orquestração Podman rootless com `network_mode: host` (evita o `pasta` travando no LXC), volumes, healthcheck e `SLSKD_CONFIG=/app/config/slskd.yml`. |
-| `.env.example` | Modelo de `.env` (credenciais e `MUSIC_BASE_PATH`). |
-| `config/slskd.yml.example` | Configuração no schema atual (`integrations`, `transfers.upload` e `web.authentication.api_keys`), **sem** interpolação de variáveis. |
+| `docker-compose.yaml` | Orquestração Podman rootless: serviço `gluetun` (kill switch WireGuard, portas `5030/5031`, firewall) + `slskd` com `network_mode: service:gluetun` (env explícito, sem a chave WireGuard), volumes, healthchecks e `SLSKD_CONFIG=/app/config/slskd.yml`. |
+| `.env.example` | Modelo de `.env` (credenciais do slskd, `MUSIC_BASE_PATH` e variáveis do Gluetun/WireGuard, sem chaves reais). |
+| `config/slskd.yml.example` | Configuração no schema atual (`integrations`, `transfers.upload` e `web.authentication.api_keys`), **sem** interpolação de variáveis; o CIDR de exemplo já cobre o IP do Gluetun na rede podman. |
 | `config/scripts/flac2opus.sh` | Hook de pós-download: converte `.flac` → `.opus` 128k VBR no mesmo diretório de `downloads`, valida com `ffprobe`, troca de forma atômica, apaga o `.flac` só após sucesso, restaura em falha e remove diretórios vazios. |
 
 ### Credenciais
@@ -79,8 +92,17 @@ passadas pelo `.env` diretamente com os nomes de ambiente que o `slskd` lê:
 A chave de API usada pelo DroppedNeedle fica em `config/slskd.yml`
 (`web.authentication.api_keys.droppedneedle.key`), porque o `slskd` também
 não interpola ambiente nessa parte do YAML. Ela não é versionada; o
-`slskd.yml.example` traz apenas um placeholder. O `cidr` restringe a chave a
-`127.0.0.1/32,::1/128` (o DroppedNeedle roda na mesma LXC, com host network).
+`slskd.yml.example` traz apenas um placeholder. Com o slskd no netns do
+Gluetun, chamadas à porta publicada `5030` chegam com origem na rede
+`10.89.0.0/24` (eth0 do Gluetun; o IP pode variar a cada recriação, ex.:
+`10.89.0.3`, `10.89.0.5`); por isso o `cidr` real inclui
+`127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24` (o DroppedNeedle roda na
+LXC `player`, `10.10.10.66`, e acessa `http://10.10.10.230:5030`).
+
+Os segredos do Gluetun (`WIREGUARD_PRIVATE_KEY`, chaves, etc.) ficam **só**
+no `.env` da LXC (modo `600`). O compose repassa essas variáveis apenas ao
+container `gluetun`; o `slskd` **não** usa `env_file`, recebendo somente
+credenciais do slskd, `TZ` e `MUSIC_BASE_PATH`.
 
 ---
 
@@ -105,27 +127,49 @@ mkdir -p data \
 # 3. Garantir permissão de execução do hook
 chmod +x config/scripts/flac2opus.sh
 
-# 4. Compilar a imagem e subir o compose
-#    (isolation chroot é obrigatório no Podman rootless dentro desta LXC;
-#     o pasta do Podman trava, por isso o compose usa network_mode: host)
+# 4. Compilar a imagem (isolation chroot é obrigatório no Podman rootless
+#    dentro desta LXC) e subir o stack Gluetun + slskd
 podman build --isolation chroot --network host \
   -t localhost/slskd-ffmpeg:latest -f Containerfile .
 # Com userns_mode: keep-id, config/ e data/ devem pertencer a juca:juca
 # (1000:1000 real do host); NÃO use `podman unshare chown -R` neles.
 podman-compose up -d
+podman logs --tail 25 gluetun
 podman logs --tail 25 slskd
 
 # 5. Verificar
 podman ps
-podman logs -f slskd
+podman healthcheck run gluetun slskd
 curl -s http://127.0.0.1:5030/health
+curl -s http://10.10.10.230:5030/health
+podman exec gluetun cat /tmp/gluetun/ip   # deve ser o IP público da OCI
 ```
 
-O compose usa `network_mode: host`: o `slskd` escuta direto na LXC em
-`5030` (HTTP/Web UI), `5031` (HTTPS self-signed) e `50300` (Soulseek). Não há
-mapeamento `ports:` do Podman; o DNAT da OCI deve apontar para
-`10.10.10.230`. Em rootless Podman neste LXC, o backend `pasta` trava; por
-isso não use rede bridge do Podman para este serviço.
+O compose usa **Gluetun ativo** (`network_mode: service:gluetun` no slskd):
+
+- `5030` (HTTP/Web UI) e `5031` (HTTPS self-signed) são publicadas no host
+  da LXC pelo Gluetun (`FIREWALL_INPUT_PORTS`) via `rootlessport`.
+- `50300` (Soulseek) e `50301` **não** são publicadas na LXC; a OCI faz
+  `DNAT` direto para `10.66.66.7` (entrada em `tun0`, liberada por
+  `FIREWALL_VPN_INPUT_PORTS`).
+- O `gluetun` só está saudável quando o túnel e a DNS interna respondem;
+  `slskd` herda o netns e usa o DNS do Gluetun (`/etc/resolv.conf` com
+  `nameserver 127.0.0.1`), sem consultar o resolv.conf do host.
+
+Pré-requisitos no host Proxmox (`soyoz`), no CT 230:
+
+- `/etc/pve/lxc/230.conf` com `lxc.cgroup2.devices.allow: c 10:200 rwm` e
+  `lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file 0 0`
+  (backup `/root/ct230.conf.bak.pre-tun`). Depois de editar, `pct reboot 230`
+  (o device não aparece no container já rodando).
+- `pasta`/`slirp4netns` funcionam na LXC com o `/dev/net/tun` concedido e
+  `slirp4netns` instalado; o Gluetun usa a rede bridge `slskd_default`
+  (`10.89.0.0/24`).
+
+> Nota: `podman-compose` 1.2 emite `Error: creating container storage: the
+> container name "..." is already in use` ao rodar `up -d` com containers
+> já existentes, mas em seguida executa `podman start` e termina com código
+> 0. É benigno; confira o estado com `podman ps`.
 
 Ao atualizar uma instalação existente, confira:
 
@@ -138,7 +182,27 @@ Ao atualizar uma instalação existente, confira:
    `slskd` procuraria o YAML em outro caminho (por exemplo `/app/slskd.yml`).
 5. `slskd.yml` tem `web.authentication.api_keys.droppedneedle.key` com uma
    chave real (16–255 caracteres) e `role: readwrite`; a chave precisa bater
-   com a cadastrada no DroppedNeedle (URL `http://127.0.0.1:5030`).
+   com a cadastrada no DroppedNeedle (URL `http://10.10.10.230:5030`), e o
+   `cidr` precisa incluir `10.10.10.66/32` (cliente DN) e `10.89.0.0/24`
+   (origem vista pelo slskd através da porta publicada do Gluetun).
+
+Healthcheck manual/agendado (o Podman rootless sem systemd user não atualiza
+`health` sozinho até rodar o check):
+
+```sh
+export XDG_RUNTIME_DIR=/run/user/1000
+podman healthcheck run gluetun slskd downtify
+```
+
+Cron do usuário `juca` na LXC:
+
+```cron
+*/2 * * * * XDG_RUNTIME_DIR=/run/user/1000 podman healthcheck run gluetun slskd downtify >/dev/null 2>&1
+```
+
+Autostart no boot: `/etc/local.d/music-stack.start` (OpenRC `local`) garante
+`/run/user/1000`, sobe o stack do `slskd` (`gluetun` + `slskd`) e o do
+`downtify`.
 
 Para atualizar a versão do binário, ajuste `ARG SLSKD_VERSION` no
 `Containerfile` (ou passe `--build-arg SLSKD_VERSION=<tag>`); em hosts ARM,
@@ -195,15 +259,63 @@ in-place para `.opus` 128k VBR com a mesma receita (`ffmpeg -c:a libopus -b:a
 apagar o `.flac`. Os `.m4a` (41; a `playlist.m3u` referencia 40, todos
 presentes), 2 `.mp3` e `playlist.m3u` existentes foram mantidos.
 
-## Gluetun (preparado, desabilitado)
+## Gluetun ativo — topologia, portas e firewall
 
-A rota atual do Soulseek sai pela `wg0` do gateway OCI (`10.10.10.23`), que é
-a preferida hoje. O bloco `gluetun` e o `network_mode: service:gluetun` estão
-**comentados** no `docker-compose.yaml`, com variáveis `GLUETUN_*`/
-`WIREGUARD_*` documentadas (vazias) no `.env.example`. Para usar um dia:
-descomentar os dois blocos e preencher o `.env` — sem chaves no repo. Em LXC
-unprivileged o Gluetun exige `NET_ADMIN` + `/dev/net/tun`; se não houver,
-mantenha a rota pelo gateway.
+O `gluetun` está **habilitado** no `docker-compose.yaml`:
+
+- Imagem `docker.io/qmcgaw/gluetun:latest@sha256:6de0e8...` (digest indexado
+  em 2026-12-23; usar tag + digest para deploy reproduzível).
+- `cap_add: [NET_ADMIN]` e `devices: [/dev/net/tun:/dev/net/tun]`; sem isso
+  o Gluetun não cria `tun0` na LXC unprivileged/rootless.
+- `WIREGUARD_PRIVATE_KEY`/`WIREGUARD_PUBLIC_KEY`/endpoint etc. vêm do `.env`
+  da LXC (nunca versionado; o `.env.example` só tem placeholders). O peer
+  `10.66.66.7/32` usa o servidor WireGuard da OCI (mesma chave pública de
+  servidor do script `oracle-gateway/gerar_peers_OCI.sh`).
+- `WIREGUARD_DNS=1.1.1.1` faz o DNS interno do Gluetun resolver via túnel;
+  não depende de abrir DNS no firewall da OCI.
+- Firewall do Gluetun: INPUT/OUTPUT/FORWARD default DROP; saída liberada em
+  `tun0` + endpoint UDP `51820`; `FIREWALL_INPUT_PORTS=5030,5031` abre as
+  portas web/API em `eth0`; `FIREWALL_VPN_INPUT_PORTS=50300,50301` abre as
+  portas Soulseek em `tun0`.
+- `slskd` compartilha o netns (`network_mode: service:gluetun`) e depende do
+  `gluetun`; não recebe a chave WireGuard no ambiente.
+
+Na OCI (`ubuntu@155.181.176.184`):
+
+- Peer do Gluetun adicionado na `wg0` com `AllowedIPs = 10.66.66.7/32`
+  (backup `/root/wg0.conf.bak.pre-gluetun-*`; aplicado com `wg syncconf`).
+- Regras persistidas em `/etc/iptables/rules.v4` (backup
+  `/root/rules.v4.bak.pre-gluetun`, `netfilter-persistent save`):
+  - `PREROUTING` (nat): `tcp --dport 50300:50301` → `DNAT --to-destination
+    10.66.66.7` (substitui o alvo antigo `10.66.66.2`).
+  - `FORWARD`: `ACCEPT -d 10.66.66.7/32 -p tcp --dport 50300:50301`.
+- A regra antiga de DNAT `:50300/:50301` no host VPN (`10.10.10.23` →
+  `10.10.10.230`) ficou legada/ignorada (não é mais o caminho de entrada),
+  preservada para facilitar rollback.
+
+Validação feita em 2026-12-23 na LXC:
+
+- `gluetun` e `slskd` `healthy`; `gluetun` cria `tun0` com rota default e IP
+  público igual ao da OCI (`155.181.176.184`); DNS/internet OK.
+- `slskd` conecta e autentica no Soulseek (`Logged in ... as juca800`) e
+  `/health` responde `Healthy` em `127.0.0.1:5030` e `10.10.10.230:5030`.
+- Conexão TCP de fora para `155.181.176.184:50300` aceita (DNAT OCI →
+  `10.66.66.7` → `tun0` → listener do slskd).
+- Após ajustar o `cidr` do `slskd.yml` para incluir `10.89.0.0/24`, não houve
+  mais avisos de API key `droppedneedle` não autorizada nos logs.
+
+### Rollback do Gluetun
+
+1. No compose, voltar o `slskd` para `network_mode: host` (sem `depends_on` e
+   sem os blocos de `gluetun`; `git`/README antigos têm o histórico), parar o
+   `gluetun` e subir o `slskd`.
+2. Na OCI, restaurar `/root/rules.v4.bak.pre-gluetun` (ou voltar o DNAT e o
+   FORWARD de `50300:50301` para `10.66.66.2`) e salvar com
+   `netfilter-persistent save`; restaurar o backup da `wg0.conf` se for
+   remover o peer `10.66.66.7/32` (ou removê-lo com `wg set ... peer ...
+   remove`).
+3. O DNAT legado do host VPN (`10.10.10.23`) continua apontando para
+   `10.10.10.230`, então o caminho antigo volta a funcionar.
 
 ---
 
@@ -226,13 +338,27 @@ mantenha a rota pelo gateway.
   placeholder `change-me-…`, que o DN não aceita). Conferir sem expor a
   chave: prefixo (4 chars) + tamanho nos dois lados; o log do slskd mostra
   `Unknown API key beginning with: XXXX` da chave que o DN apresentou.
+  Se o log mostrar `Unauthorized request ... IP address 10.89.0.x not
+  included in CIDR range(s)`, falta `10.89.0.0/24` no `cidr` da chave (com
+  `network_mode: service:gluetun`, a porta publicada chega com origem no IP
+  do Gluetun na rede podman, que pode mudar ao recriar o container).
 - **Falha de escrita no CIFS:** confirme o dono `101000:101000` no Proxmox e
   o mapeamento de UID do LXC/Podman rootless; não use `:Z` nesses binds.
-- **Porta Soulseek:** a `50300` é a porta de escuta; garanta que o DNAT na OCI
-  aponte para `10.10.10.230` e que o tráfego do LXC saia pela `wg0`.
-- **Podman travando em `pasta`/`crun`:** mate os processos pendentes
-  (`podman`, `pasta`, `crun`, `conmon`), use `podman build --isolation chroot`
-  e mantenha `network_mode: host` no compose. Não rode `podman-compose` com
-  build sem `--isolation chroot`.
+- **Porta Soulseek:** a `50300` é a porta de escuta; garanta que o `DNAT` na
+  OCI aponte para `10.66.66.7` (não `10.10.10.230`/`10.66.66.2`) e que
+  `FIREWALL_VPN_INPUT_PORTS=50300,50301` esteja no Gluetun (entrada por
+  `tun0`). A porta `50300` **não** é publicada na LXC.
+- **Gluetun não fica `healthy` / sem `tun0`:** confirme `/dev/net/tun` no CT
+  230 (`ls -l /dev/net/tun`, `lxc.cgroup2.devices.allow c 10:200 rwm` e
+  `lxc.mount.entry /dev/net/tun ...` em `/etc/pve/lxc/230.conf`; exige
+  `pct reboot 230`), `cap_add: [NET_ADMIN]` no compose e `WIREGUARD_*` no
+  `.env` da LXC. `podman logs gluetun` mostra handshake/MTU/firewall; o MTU
+  discovery do Gluetun ajusta `tun0` sozinho (sem `NET_RAW`, cai para 1320).
+- **Podman travando em `pasta`/`crun`:** confirme que o `/dev/net/tun` do CT
+  está concedido; mate processos pendentes (`podman`, `pasta`, `crun`,
+  `conmon`) e use `podman build --isolation chroot --network host`. O
+  `downtify` segue em `network_mode: host`; o `slskd` usa Gluetun (rede
+  bridge `slskd_default`). Não rode `podman-compose` com build sem
+  `--isolation chroot`.
 - **Vários `podman ps`/`start` pendurados:** processos antigos seguram locks
   de storage/rede; encerre-os antes de subir o serviço.

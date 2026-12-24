@@ -1,9 +1,11 @@
-# `DroppedNeedle` — gestão da biblioteca e pedidos (LXC Alpine `10.10.10.230`)
+# `DroppedNeedle` — gestão da biblioteca e pedidos (LXC Alma `player` `10.10.10.66`)
 
-Segundo componente do fluxo de música self-hosted, integrado ao `slskd` na
-mesma LXC `10.10.10.230` (Proxmox `soyoz`). Roda com `podman-compose`
-rootless, `network_mode: host` e `userns_mode: keep-id`, expondo a UI/API em
-`:8688` e acessando o `slskd` em `http://127.0.0.1:5030`.
+Segundo componente do fluxo de música self-hosted. Após a migração de
+2026-12-23 roda na LXC Alma `player` (`10.10.10.66`, Transpeed), com Podman
+rootful (`network_mode: host`, `userns_mode: keep-id`), expondo a UI/API em
+`:8688` e acessando o `slskd` da LXC `10.10.10.230` em
+`http://10.10.10.230:5030`. O procedimento original de build/runtime na LXC
+230 (Alpine) permanece descrito abaixo como histórico.
 
 ## Topologia e armazenamento
 
@@ -162,8 +164,9 @@ de API do `slskd` usada pelo DroppedNeedle está em
 
 Configuração validada com `POST /api/v3/settings/download-client/test`:
 
-- Cliente: `slskd` habilitado em `http://127.0.0.1:5030`
-- Autenticação: `X-API-Key` com `role: readwrite` e `cidr: 127.0.0.1/32,::1/128`
+- Cliente: `slskd` habilitado em `http://10.10.10.230:5030` (DN na player)
+- Autenticação: `X-API-Key` com `role: readwrite` e `cidr:
+  127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24`
 - `downloads_subpath`: vazio
 - `slskd_incomplete_mount`: `/data/downloads/incomplete`
 - Raiz de biblioteca: `/data/library`, política `automatic`
@@ -230,12 +233,15 @@ compartilhada em `share-temp` tem os 112 FLACs convertidos in-place para
 
 ## Portas e rede
 
-- `8688/tcp`: UI e API v3 do DroppedNeedle (host network; expor/mapear na
-  OCI somente se necessário).
-- `127.0.0.1:5030`: API do `slskd`, mesma LXC.
-- `50300/tcp`: escuta Soulseek do `slskd` (DNAT na OCI para `10.10.10.230`).
-- Rota atual do Soulseek: `wg0` do gateway OCI (`10.10.10.23`). O Gluetun
-  está preparado e **comentado** no compose do `slskd`.
+- `8688/tcp`: UI e API v3 do DroppedNeedle na LXC `player`
+  (`10.10.10.66`; publicada via DNAT do host + Caddy na porta 443).
+- `10.10.10.230:5030`: API do `slskd` na LXC 230 (porta publicada pelo
+  Gluetun).
+- `50300/tcp`: escuta Soulseek do `slskd`; na OCI o `DNAT` das portas
+  `50300/50301` aponta para `10.66.66.7` (entrada em `tun0` do Gluetun).
+- Rota do Soulseek: **Gluetun ativo** na LXC 230 com peer dedicado
+  `10.66.66.7/32` na `wg0` da OCI (túnel aninhado; ver
+  [`../slskd/README.md`](../slskd/README.md)).
 
 ## Memória e posicionamento
 
