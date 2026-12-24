@@ -25,24 +25,32 @@ def _make_mock(base: Path, plays=None):
     con.execute(
         "CREATE TABLE media_file (id TEXT PRIMARY KEY, path TEXT, title TEXT,"
         " artist TEXT, album TEXT, artist_id TEXT, album_id TEXT,"
-        " duration REAL, missing INTEGER DEFAULT 0)"
+        " duration REAL, tags TEXT, bpm REAL, genre TEXT,"
+        " missing INTEGER DEFAULT 0)"
     )
     con.execute(
         "CREATE TABLE annotation (user_id TEXT, item_id TEXT, item_type TEXT,"
         " play_count INTEGER)"
     )
     con.execute("CREATE TABLE artist (id TEXT PRIMARY KEY, name TEXT)")
+    tags = lambda genres: json.dumps(
+        {"genre": [{"id": str(i), "value": g} for i, g in enumerate(genres)]})
     rows = [
-        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1", "al1", 200.0),
-        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1", "al1", 210.0),
-        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Other", "ar2", "al2", 190.0),
-        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3", "al3", 230.0),
+        ("id1", "A/Alb/01 One.opus", "One", "A", "Alb", "ar1", "al1", 200.0,
+         tags(["Rock", "Indie"]), 120.0, None),
+        ("id2", "A/Alb/02 Two.opus", "Two", "A", "Alb", "ar1", "al1", 210.0,
+         tags(["Rock"]), 128.0, None),
+        ("id3", "B/Alb/01 Three.opus", "Three", "B", "Other", "ar2", "al2", 190.0,
+         tags(["Electronic"]), 180.0, None),
+        ("id4", "C/Alb/01 Four.opus", "Four", "C", "Alb", "ar3", "al3", 230.0,
+         tags(["Rock", "Pop"]), 90.0, None),
         # Duplicate of id1 (same title+artist, different file): must be deduped.
-        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1", "al4", 205.0),
+        ("id5", "D/Alb/01 One.opus", "One", "A", "Other", "ar1", "al4", 205.0,
+         tags(["Rock"]), None, None),
     ]
     con.executemany(
-        "INSERT INTO media_file (id,path,title,artist,album,artist_id,album_id,duration)"
-        " VALUES (?,?,?,?,?,?,?,?)", rows)
+        "INSERT INTO media_file (id,path,title,artist,album,artist_id,album_id,"
+        "duration,tags,bpm,genre) VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
     con.executemany(
         "INSERT INTO annotation VALUES (?,?,?,?)",
         [("user", tid, "media_file", count) for tid, count in (plays or {}).items()])
@@ -173,6 +181,56 @@ def test_play_count_boost_reorders():
         assert out[0]["item_id"] == "id3", out
         assert out[0]["duration"] == 190.0
     server.PLAY_WEIGHT = 0.25
+
+
+def test_genres_bpm_and_filters():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        t = index.tracks["id1"]
+        assert t["genres"] == ["Rock", "Indie"], t["genres"]
+        assert t["bpm"] == 120.0
+        assert index.tracks["id3"]["bpm"] == 180.0
+        # No bpm column: estimate from bliss tempo feature (cluster ~ 1.01)
+        assert index.tracks["id5"]["bpm"] is not None
+        out, err = server.similar_tracks(index, "id1", 10, genre="rock")
+        assert err is None
+        assert [t["item_id"] for t in out] == ["id2", "id4"], out
+        assert all("Rock" in t["genres"] for t in out)
+        out, err = server.similar_tracks(index, "id1", 10, genre="ROCK")
+        assert err is None and len(out) == 2
+        out, err = server.artist_tracks(index, "ar1", 10, bpm_min=80, bpm_max=130)
+        assert err is None
+        assert [t["item_id"] for t in out] == ["id4"], out
+        out, err = server.artist_tracks(index, "ar1", 10, genre="Electronic")
+        assert err is None and [t["item_id"] for t in out] == ["id3"]
+        out, err = server.album_tracks(index, "al1", 10, genre="Rock",
+                                       bpm_min=100, bpm_max=150)
+        assert err is None and out == []
+        filters, ferr = server._parse_filters("rock", "100", "nope")
+        assert filters is None and ferr == "invalid bpm_max"
+        filters, ferr = server._parse_filters(None, "", None)
+        assert ferr is None and filters == {"genre": None, "bpm_min": None, "bpm_max": None}
+
+
+def test_explain_pair():
+    with tempfile.TemporaryDirectory() as tmp:
+        _make_mock(Path(tmp))
+        index = server.build_index()
+        out, err = server.explain_pair(index, "id1", "id2")
+        assert err is None
+        assert out["same_artist"] is True and out["same_album"] is True
+        assert out["shared_genres"] == ["Rock"]
+        assert out["similarity"] > 0.5
+        assert out["top_contributions"], out
+        assert out["seed"]["bpm"] == 120.0 and out["other"]["bpm"] == 128.0
+        assert out["bpm_delta"] == 8.0
+        out, err = server.explain_pair(index, "id1", "id4")
+        assert err is None
+        assert out["same_artist"] is False
+        assert out["shared_genres"] == ["Rock"]
+        out, err = server.explain_pair(index, "id1", "nope")
+        assert out is None and err
 
 
 def test_artist_top_tracks():

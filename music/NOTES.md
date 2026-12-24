@@ -624,6 +624,30 @@ por timeout de TLS.
   - Testes **12/12** (+ std floor, diversidade, play boost); build limpo
     (0 warnings). Deploy: imagem 87e1c722596b, plugin `bliss 0.1.3 true`,
     `sonicSimilarity` anunciado, `getSimilarSongs2` com nova ordem diversa.
+- [x] **bliss-bridge v0.4.1 — `/api/explain`, gênero/BPM e filtros (2026-12-23)**:
+  - **Metadados**: gêneros lidos do `tags` jsonb (`media_file.tags.genre`,
+    com fallback na coluna `genre` que vem vazia no Navidrome 0.65) e BPM
+    da coluna `bpm` ou estimado da feature 0 do bliss (`(v+1)*103` BPM;
+    -1 = sem batida). Payload ganhou `genres` e `bpm` (plugin ignora campos
+    extras; sem bump de `.ndp`).
+  - **Filtros**: `similar_tracks`, `artist_tracks` e `similar_album_tracks`
+    aceitam `genre` (case-insensitive) + `bpm_min`/`bpm_max` (aplicados aos
+    candidatos; filtro inválido → HTTP 400).
+  - **`/api/explain?item_id=&other_id=`**: cosine/similarity, `shared_genres`,
+    `same_artist`/`same_album`, `bpm_delta` e as dimensões que mais
+    contribuem (`z_seed[i]*z_other[i]`) com nomes do bliss (`top_contributions`
+    e `top_opposite`).
+  - **Playlist**: `PLAYLIST_GENRE=<gênero>` opcional restringe seed e faixas;
+    default continua todos os gêneros.
+  - **Validado ao vivo na `player`** (imagem `ed972fab4ba3`, `/health`
+    v0.4.1, 55 faixas, scan incremental 0 s): payload com
+    `genres:["Symphonic","Gothic Metal"], bpm:108`; filtro `genre=Symphonic`
+    → 11/11 coerentes; `bpm_min/max` → 29 faixas no intervalo (102–164 BPM
+    no geral); `/api/explain` seed→"Shot in the Dark" devolveu 0.7921,
+    gêneros compartilhados, delta 11 BPM e top contrib tempo 0.3346;
+    `bpm_min=abc` → 400; playlist "Sonic Mix da Semana" (25) intacta;
+    plugin `bliss 0.1.3 true`. Testes **14/14** (+gêneros/BPM/filtros/explain).
+    Compose local da player mantém `ND_USER`/`ND_PASSWORD` (fora do repo).
 - [x] **Navidrome no ar na `player`** (2026-12-22): Podman rootful dentro
       da LXC (padrão `almadocker`), compose em `/opt/navidrome` na LXC;
       scan importou **43 faixas**; `/ping` 200 dentro e da LAN via DNAT

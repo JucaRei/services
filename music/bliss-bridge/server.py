@@ -14,6 +14,10 @@ Endpoints (GET, JSON):
   /api/artist_top_tracks?artist_id=<artist id>&count=10
   /api/similar_artists?artist_id=<artist id>&n=10
   /api/find_path?start_item_id=&end_item_id=&count=25
+  /api/explain?item_id=<id>&other_id=<id>
+
+Similar endpoints also accept optional filters `genre` (case-insensitive,
+matches any genre tag) and `bpm_min` / `bpm_max` (estimated tempo in BPM).
 
 Pure Python stdlib (no numpy): feature vectors are z-scored across the
 library and L2-normalised, similarity is cosine mapped to [0,1].
@@ -43,7 +47,7 @@ LIBRARY_ROOT = os.environ.get("LIBRARY_ROOT", "/music")
 BLISS_SCAN = os.environ.get("BLISS_SCAN", "/usr/local/bin/bliss-scan")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8110"))
-BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "0.4.0")
+BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "0.4.1")
 # Refuse to serve stale data once the Navidrome library changed this much.
 CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "30"))
 # Background rescans run every RESCAN_INTERVAL seconds; SIGHUP triggers one now.
@@ -64,6 +68,68 @@ ND_PASSWORD = os.environ.get("ND_PASSWORD", "")
 PLAYLIST_NAME = os.environ.get("PLAYLIST_NAME", "Sonic Mix da Semana")
 PLAYLIST_INTERVAL_MINUTES = int(os.environ.get("PLAYLIST_INTERVAL_MINUTES", "10080"))
 PLAYLIST_SIZE = int(os.environ.get("PLAYLIST_SIZE", "25"))
+# Optional genre restriction for the weekly playlist (empty = all genres).
+PLAYLIST_GENRE = os.environ.get("PLAYLIST_GENRE", "").strip()
+
+# bliss-audio 0.14 feature order (23 dims); used by /api/explain.
+FEATURE_NAMES = (
+    "tempo", "zcr",
+    "spectral_centroid_mean", "spectral_centroid_std",
+    "spectral_rolloff_mean", "spectral_rolloff_std",
+    "spectral_flatness_mean", "spectral_flatness_std",
+    "loudness_mean", "loudness_std",
+    "chroma_ic1", "chroma_ic2", "chroma_ic3", "chroma_ic4",
+    "chroma_ic5", "chroma_ic6",
+    "chroma_major", "chroma_minor", "chroma_diminished", "chroma_augmented",
+    "chroma_dyads_norm", "chroma_triads_norm", "chroma_triad_ratio",
+)
+
+
+def _feature_name(i):
+    return FEATURE_NAMES[i] if i < len(FEATURE_NAMES) else f"dim_{i}"
+
+
+def _parse_genres(tags_raw, genre_column):
+    """Genres come from the `genre` column (usually empty) and from the
+    `tags` jsonb (`{"genre": [{"id": ..., "value": "Rock"}, ...]}`)."""
+    out, seen = [], set()
+
+    def add(value):
+        if isinstance(value, str):
+            value = value.strip()
+            if value and value.lower() not in seen:
+                seen.add(value.lower())
+                out.append(value)
+
+    if genre_column:
+        add(genre_column)
+    if tags_raw:
+        try:
+            tags = json.loads(tags_raw) if isinstance(tags_raw, str) else tags_raw
+        except (ValueError, TypeError):
+            tags = {}
+        if isinstance(tags, dict):
+            entries = tags.get("genre") or []
+            if isinstance(entries, dict):
+                entries = [entries]
+            for entry in entries:
+                add(entry.get("value") if isinstance(entry, dict) else entry)
+    return out
+
+
+def _estimate_bpm(bpm_column, features):
+    """Prefer Navidrome's bpm column; otherwise decode bliss feature 0
+    (tempo normalised to [-1, 1] over 0..206 BPM)."""
+    try:
+        if bpm_column is not None and float(bpm_column) > 0:
+            return round(float(bpm_column), 1)
+    except (TypeError, ValueError):
+        pass
+    if features:
+        value = float(features[0])
+        if value > -0.99:  # -1 means "no beats found"
+            return round((value + 1.0) * 103.0)
+    return None
 
 _lock = threading.Lock()
 _cache = {"signature": None, "loaded_at": 0.0, "index": None}
@@ -90,8 +156,8 @@ def _read_navidrome():
     con = sqlite3.connect(f"file:{NAVIDROME_DB}?mode=ro", uri=True, timeout=10)
     try:
         rows = con.execute(
-            "SELECT id, path, title, artist, album, artist_id, album_id, duration"
-            " FROM media_file WHERE COALESCE(missing, 0) = 0"
+            "SELECT id, path, title, artist, album, artist_id, album_id, duration,"
+            " tags, bpm, genre FROM media_file WHERE COALESCE(missing, 0) = 0"
         ).fetchall()
         artists = dict(con.execute("SELECT id, name FROM artist").fetchall())
         plays = dict(con.execute(
@@ -160,25 +226,31 @@ def build_index():
         print(f"navidrome db unreadable ({NAVIDROME_DB}): {error}", file=sys.stderr, flush=True)
         return index
     matched = []
-    for track_id, path, title, artist, album, artist_id, album_id, duration in rows:
+    for row in rows:
+        (track_id, path, title, artist, album, artist_id, album_id, duration,
+         tags_raw, bpm_column, genre_column) = row
         key = _norm_path(path)
         entry = bliss_tracks.get(key)
         if not entry or not entry.get("features"):
             continue
+        features = entry["features"]
         matched.append((track_id, key, title or "", artist or "", album or "",
                         artist_id, album_id, duration,
-                        int(play_counts.get(track_id) or 0), entry["features"]))
+                        int(play_counts.get(track_id) or 0), features,
+                        _parse_genres(tags_raw, genre_column),
+                        _estimate_bpm(bpm_column, features)))
     index.missing = len(bliss_tracks) - len(matched)
     normalised = _zscore_and_normalise([m[9] for m in matched])
     by_artist = {}
     by_album = {}
     for m, vec in zip(matched, normalised):
         (track_id, key, title, artist, album, artist_id, album_id,
-         duration, plays) = m[:9]
+         duration, plays, _features, genres, bpm) = m[:12]
         index.tracks[track_id] = {
             "id": track_id, "path": key, "title": title, "artist": artist,
             "album": album, "artist_id": artist_id, "album_id": album_id,
             "duration": duration, "play_count": plays, "vec": vec,
+            "genres": genres, "bpm": bpm,
         }
         index.by_path[key] = track_id
         if artist_id:
@@ -271,9 +343,40 @@ def _track_payload(track, similarity):
         "author": track["artist"],
         "album": track["album"],
         "duration": track.get("duration"),
+        "genres": track.get("genres", []),
+        "bpm": track.get("bpm"),
         "distance": round(1.0 - similarity, 4),
         "similarity": round(similarity, 4),
     }
+
+
+def _track_matches(track, genre=None, bpm_min=None, bpm_max=None):
+    if genre:
+        needle = genre.strip().lower()
+        if not any(needle == g.lower() for g in track.get("genres", [])):
+            return False
+    if bpm_min is not None or bpm_max is not None:
+        bpm = track.get("bpm")
+        if bpm is None:
+            return False
+        if bpm_min is not None and bpm < bpm_min:
+            return False
+        if bpm_max is not None and bpm > bpm_max:
+            return False
+    return True
+
+
+def _parse_filters(genre_raw, bpm_min_raw, bpm_max_raw):
+    genre = (genre_raw or "").strip() or None
+    out = {"genre": genre, "bpm_min": None, "bpm_max": None}
+    for key, raw in (("bpm_min", bpm_min_raw), ("bpm_max", bpm_max_raw)):
+        if raw is None or raw == "":
+            continue
+        try:
+            out[key] = float(raw)
+        except (TypeError, ValueError):
+            return None, f"invalid {key}"
+    return out, None
 
 
 def _dedupe_key(track):
@@ -287,7 +390,7 @@ def _pick(scored, count, blocked=None):
     return [_track_payload(t, sims[t["id"]]) for t in picked]
 
 
-def similar_tracks(index, item_id, count):
+def similar_tracks(index, item_id, count, genre=None, bpm_min=None, bpm_max=None):
     seed = index.tracks.get(item_id)
     if seed is None:
         return None, "unknown or unanalyzed item_id"
@@ -295,19 +398,23 @@ def similar_tracks(index, item_id, count):
     for other in index.tracks.values():
         if other["id"] == item_id:
             continue
+        if not _track_matches(other, genre, bpm_min, bpm_max):
+            continue
         sim = (_dot(seed["vec"], other["vec"]) + 1.0) / 2.0
         scored.append((_play_rank(index, other, sim), sim, other))
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return _pick(scored, count, blocked={_dedupe_key(seed)}), None
 
 
-def artist_tracks(index, artist_id, count):
+def artist_tracks(index, artist_id, count, genre=None, bpm_min=None, bpm_max=None):
     seed = index.artists.get(artist_id)
     if seed is None:
         return None, "unknown or unanalyzed artist_id"
     scored = []
     for other in index.tracks.values():
         if other.get("artist_id") == artist_id:
+            continue
+        if not _track_matches(other, genre, bpm_min, bpm_max):
             continue
         sim = (_dot(seed["vec"], other["vec"]) + 1.0) / 2.0
         scored.append((_play_rank(index, other, sim), sim, other))
@@ -333,7 +440,7 @@ def similar_artists(index, artist_id, count):
     return out, None
 
 
-def album_tracks(index, album_id, count):
+def album_tracks(index, album_id, count, genre=None, bpm_min=None, bpm_max=None):
     """Tracks outside the album that sound like the album as a whole."""
     album = index.albums.get(album_id)
     if album is None:
@@ -344,6 +451,8 @@ def album_tracks(index, album_id, count):
     scored = []
     for other in index.tracks.values():
         if other.get("album_id") == album_id:
+            continue
+        if not _track_matches(other, genre, bpm_min, bpm_max):
             continue
         sim = (_dot(album["vec"], other["vec"]) + 1.0) / 2.0
         scored.append((_play_rank(index, other, sim), sim, other))
@@ -411,6 +520,56 @@ def find_path(index, start_id, end_id, count):
     return out, None
 
 
+def explain_pair(index, item_id, other_id):
+    """Why do these two tracks sound similar? Returns the cosine and the
+    z-space feature contributions (z_seed[i] * z_other[i]) that add up to it."""
+    seed = index.tracks.get(item_id)
+    other = index.tracks.get(other_id)
+    if seed is None or other is None:
+        return None, "unknown or unanalyzed item_id/other_id"
+    cos = _dot(seed["vec"], other["vec"])
+    similarity = (cos + 1.0) / 2.0
+    dims = min(len(seed["vec"]), len(other["vec"]))
+    contribs = [
+        (_feature_name(i), seed["vec"][i] * other["vec"][i])
+        for i in range(dims)
+    ]
+    contribs.sort(key=lambda pair: pair[1], reverse=True)
+    seed_genres = seed.get("genres", [])
+    other_lower = {g.lower() for g in other.get("genres", [])}
+    shared = [g for g in seed_genres if g.lower() in other_lower]
+    seed_bpm, other_bpm = seed.get("bpm"), other.get("bpm")
+    bpm_delta = (round(abs(seed_bpm - other_bpm), 1)
+                 if seed_bpm is not None and other_bpm is not None else None)
+    return {
+        "seed": {
+            "item_id": seed["id"], "title": seed["title"],
+            "author": seed["artist"], "genres": seed_genres, "bpm": seed_bpm,
+        },
+        "other": {
+            "item_id": other["id"], "title": other["title"],
+            "author": other["artist"], "genres": other.get("genres", []),
+            "bpm": other_bpm,
+        },
+        "similarity": round(similarity, 4),
+        "cosine": round(cos, 4),
+        "same_artist": bool(seed.get("artist_id")) and
+        seed.get("artist_id") == other.get("artist_id"),
+        "same_album": bool(seed.get("album_id")) and
+        seed.get("album_id") == other.get("album_id"),
+        "shared_genres": shared,
+        "bpm_delta": bpm_delta,
+        "top_contributions": [
+            {"feature": name, "contribution": round(value, 4)}
+            for name, value in contribs[:5] if value > 0
+        ],
+        "top_opposite": [
+            {"feature": name, "contribution": round(value, 4)}
+            for name, value in reversed(contribs[-5:]) if value < 0
+        ],
+    }, None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print(f"{self.address_string()} {fmt % args}", flush=True)
@@ -453,22 +612,29 @@ class Handler(BaseHTTPRequestHandler):
                 "now": int(time.time()),
             })
             return
+        if parsed.path in ("/api/similar_tracks", "/api/artist_tracks",
+                           "/api/similar_album_tracks"):
+            filters, ferr = _parse_filters(
+                q("genre"), q("bpm_min"), q("bpm_max"))
+            if ferr:
+                self._json(400, {"error": ferr})
+                return
         if parsed.path == "/api/similar_tracks":
             item_id = q("item_id", "")
             count = max(1, min(qint("n", 10), 100))
-            out, err = similar_tracks(index, item_id, count)
+            out, err = similar_tracks(index, item_id, count, **filters)
             self._json(404 if err else 200, {"error": err} if err else out)
             return
         if parsed.path == "/api/artist_tracks":
             artist_id = q("artist_id", "")
             count = max(1, min(qint("count", 10), 100))
-            out, err = artist_tracks(index, artist_id, count)
+            out, err = artist_tracks(index, artist_id, count, **filters)
             self._json(404 if err else 200, {"error": err} if err else out)
             return
         if parsed.path == "/api/similar_album_tracks":
             album_id = q("album_id", "")
             count = max(1, min(qint("count", 10), 100))
-            out, err = album_tracks(index, album_id, count)
+            out, err = album_tracks(index, album_id, count, **filters)
             self._json(404 if err else 200, {"error": err} if err else out)
             return
         if parsed.path == "/api/artist_top_tracks":
@@ -481,6 +647,10 @@ class Handler(BaseHTTPRequestHandler):
             artist_id = q("artist_id", "")
             count = max(1, min(qint("n", 10), 100))
             out, err = similar_artists(index, artist_id, count)
+            self._json(404 if err else 200, {"error": err} if err else out)
+            return
+        if parsed.path == "/api/explain":
+            out, err = explain_pair(index, q("item_id", ""), q("other_id", ""))
             self._json(404 if err else 200, {"error": err} if err else out)
             return
         if parsed.path == "/api/find_path":
@@ -518,8 +688,15 @@ def generate_weekly_playlist():
     if not index.tracks:
         print("playlist: empty index", file=sys.stderr, flush=True)
         return False
-    seed = random.choice(list(index.tracks.values()))
-    similar, err = similar_tracks(index, seed["id"], PLAYLIST_SIZE - 1)
+    candidates = [t for t in index.tracks.values()
+                  if _track_matches(t, PLAYLIST_GENRE or None)]
+    if not candidates:
+        print(f"playlist: no tracks match PLAYLIST_GENRE={PLAYLIST_GENRE!r}",
+              file=sys.stderr, flush=True)
+        return False
+    seed = random.choice(candidates)
+    similar, err = similar_tracks(
+        index, seed["id"], PLAYLIST_SIZE - 1, genre=PLAYLIST_GENRE or None)
     if err or not similar:
         print(f"playlist: no similar tracks for seed ({err})", file=sys.stderr, flush=True)
         return False

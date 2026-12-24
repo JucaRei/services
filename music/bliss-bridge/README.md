@@ -29,7 +29,7 @@ bliss-bridge (container, host net, :8110)
 | Caminho | Conteúdo |
 | --- | --- |
 | `analyzer/` | Crate Rust `bliss-scan` (bliss-audio 0.14, sem decoder embutido; usa `ffmpeg` CLI) |
-| `server.py` | API HTTP stdlib (`/health`, `/api/similar_tracks`, `/api/artist_tracks`, `/api/similar_album_tracks`, `/api/artist_top_tracks`, `/api/similar_artists`, `/api/find_path`) |
+| `server.py` | API HTTP stdlib (`/health`, `/api/similar_tracks`, `/api/artist_tracks`, `/api/similar_album_tracks`, `/api/artist_top_tracks`, `/api/similar_artists`, `/api/find_path`, `/api/explain`) |
 | `Dockerfile`, `entrypoint.sh`, `docker-compose.yaml` | Imagem/container rodado na `player` (Podman rootful, host net, porta 8110) |
 | `plugin/` | Plugin Navidrome (TinyGo): `manifest.json`, `main.go`, `sonicsimilarity/` (ABI OpenSubsonic) |
 | `tests/test_server.py` | Testes unitários do `server.py` (python3 puro: `python3 tests/test_server.py`) |
@@ -107,6 +107,20 @@ podman restart navidrome                                  # recarrega agentes (N
 | `MAX_PER_ARTIST` | `2` | Máx. de faixas por artista nas listas "similar" (2ª passada completa o restante) |
 | `PLAY_WEIGHT` | `0.25` | Reforço no ranking p/ faixas tocadas (`annotation.play_count`, escala log; `0` desativa) |
 
+### Metadados e filtros (v0.4.1)
+
+- Cada faixa no payload leva `genres` (lista lida do `tags` jsonb do
+  Navidrome, com fallback na coluna `genre`) e `bpm` (coluna `bpm` do
+  Navidrome ou estimativa a partir da feature de tempo do bliss:
+  `feature[0] * 103 + 103`).
+- `similar_tracks`, `artist_tracks` e `similar_album_tracks` aceitam
+  `genre=<texto>` (case-insensitive, casa qualquer gênero da faixa),
+  `bpm_min=` e `bpm_max=` (filtros aplicados aos candidatos, não ao seed).
+- `GET /api/explain?item_id=<id>&other_id=<id>` explica uma dupla:
+  `similarity`/`cosine`, `shared_genres`, `same_artist`/`same_album`,
+  `bpm_delta` e as dimensões que mais contribuem (`z_seed[i] * z_other[i]`):
+  `top_contributions` e `top_opposite`.
+
 ### Playlist "Sonic Mix da Semana"
 
 A cada `PLAYLIST_INTERVAL_MINUTES` (padrão 7 dias; primeira rodada ~2 min
@@ -121,7 +135,8 @@ de artista). **Credenciais ficam na LXC** — na player, acrescente ao
 ```
 
 Sem `ND_USER`/`ND_PASSWORD` a playlist fica desativada (log avisa).
-Geração manual (validação):
+Opcional: `PLAYLIST_GENRE=<gênero>` restringe o seed e as faixas da playlist
+a um gênero (padrão: todos). Geração manual (validação):
 
 ```sh
 podman exec bliss-bridge python3 -c \
@@ -140,6 +155,8 @@ podman exec bliss-bridge python3 -c \
 curl -s 'http://127.0.0.1:8110/api/similar_tracks?item_id=<media_file.id>&n=5'
 curl -s 'http://127.0.0.1:8110/api/similar_album_tracks?album_id=<album.id>&count=5'
 curl -s 'http://127.0.0.1:8110/api/artist_top_tracks?artist_id=<artist.id>&count=5'
+curl -s 'http://127.0.0.1:8110/api/similar_tracks?item_id=<id>&n=5&genre=Metal&bpm_min=90&bpm_max=160'
+curl -s 'http://127.0.0.1:8110/api/explain?item_id=<seed.id>&other_id=<other.id>'
 
 # Via Subsonic: id pode ser song_id, album_id (SimilarSongsByAlbum) ou artist_id
 curl -s 'http://127.0.0.1:4533/rest/getSimilarSongs2.view?u=juca&p=...&v=1.16.1&c=test&f=json&id=<album.id>&count=5'
@@ -171,6 +188,10 @@ Na UI do Navidrome: menu de uma música → **Instant Mix** deve usar o agente
   desde 0 s. O JSON leva `"version": 3`; bumpar `DB_VERSION` no
   `bliss-scan` invalida as features e força reanálise.
 - **Formatos**: opus, flac, mp3, m4a, ogg, wav, aif/aiff, wma, wv, ape.
+- **Gênero/BPM**: `genre` na tabela `media_file` costuma vir vazio nesta
+  versão do Navidrome; os gêneros reais ficam no `tags` jsonb (`genre` com
+  `value`). O BPM vem da coluna `bpm` quando preenchida, senão da feature
+  de tempo do bliss (normalizada em `[-1,1]` para 0–206 BPM).
 - **Álbum / Top songs**: `SimilarSongsByAlbum` usa o centroide do álbum
   (média vetorial das faixas) para ranquear faixas fora do álbum;
   `GetArtistTopSongs` devolve as faixas do próprio artista ordenadas pela
