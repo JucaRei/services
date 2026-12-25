@@ -25,11 +25,16 @@ publicada por DNAT no host (`:7288`) e TLS interno do Caddy em
 > - Caddy: bloco `explo.home.lan` → `10.10.10.66:7288` aplicado no `harden` e
 >   recarregado; DNAT `:7288` aplicado no host Transpeed (unit
 >   `lxc-player-nat.service`).
-> - **Pendências:** `LISTENBRAINZ_USER`/`LISTENBRAINZ_USER_TOKEN` ainda vazios
->   (`wizard_complete=false`); preencher pela UI/`state/.env` antes do piloto
->   `--download-mode=skip`. O conflito **DroppedNeedle × Explo** na mesma fila
+> - ListenBrainz configurado em 2026-12-25 (`LISTENBRAINZ_USER=krazer` e token
+>   validado na API, `validate-token` 200; `wizard_complete=true`), mas a
+>   conta ainda não tem histórico/recomendações no ListenBrainz: `createdfor`
+>   veio `playlist_count=0` e recomendações/top recordings responderam `204`.
+>   O piloto `weekly-exploration` só terá playlist depois que o LB gerar uma
+>   (ou usar playlist importada/`LISTENBRAINZ_DISCOVERY=api`).
+> - **Pendências:** o conflito **DroppedNeedle × Explo** na mesma fila
 >   `downloads` continua em aberto: **não habilitar downloads reais** antes de
->   isolar/validar uma única faixa.
+>   isolar/validar uma única faixa. Scrobbles/histórico do `krazer` no
+>   ListenBrainz precisam existir para o fluxo padrão.
 
 O `slskd` continua com o hook global que converte `.flac/.mp3/.m4a/.wav/.ape/.wv`
 para **Opus 128k VBR** e remove o original. O Explo foi adaptado para localizar
@@ -182,18 +187,23 @@ cd /opt/explo && podman-compose -f docker-compose.yaml up -d
   (backup `.bak.pre-explo`); bloco `explo.home.lan` no `caddy/Caddyfile`
   aplicado em `~/workspace/services/caddy/Caddyfile` no `harden` (backup
   `Caddyfile.bak.pre-explo`) e recarregado via `caddy reload`.
-- **Validação feita:** `setup-status` 200 (`{"wizard_complete":false}`),
-  `auth/status` 401 sem sessão, login POST 200 + `auth/status` autenticado,
-  healthcheck `healthy`, `--refresh-only` OK (`library refresh triggered`),
-  API do `slskd` a partir da player 200, `https://explo.home.lan` 200.
+- **Validação feita:** `setup-status` 200 (`{"wizard_complete":true}` após
+  configurar o ListenBrainz), `auth/status` 401 sem sessão, login POST 200 +
+  `auth/status` autenticado, healthcheck `healthy`, `--refresh-only` OK
+  (`library refresh triggered`), API do `slskd` a partir da player 200,
+  `https://explo.home.lan` 200. Token ListenBrainz validado na API
+  (`valid=true`, `user_name=krazer`).
 
 ## Pendências antes de habilitar downloads
 
-1. **ListenBrainz (bloqueia o piloto):** preencher `LISTENBRAINZ_USER` e
-   `LISTENBRAINZ_USER_TOKEN` em `/opt/explo/state/.env` (ou pelo wizard da UI
-   em `https://explo.home.lan`). O token não foi encontrado em lugar nenhum;
-   não inventar valor. O aviso `Provide a ListenBrainz user token...` nos logs
-   é esperado até isso. Depois confira que os scrobbles chegam ao perfil.
+1. **Histórico no ListenBrainz (bloqueia o piloto `weekly-exploration`):**
+   usuário `krazer` e token estão configurados em `/opt/explo/state/.env`
+   (token só na LXC `player`), mas a API ainda devolve `createdfor` com
+   `playlist_count=0` e `204` para recomendações/top recordings. Ouça/scrobble
+   faixas para o perfil (ou importe uma playlist pela UI / teste
+   `LISTENBRAINZ_DISCOVERY=api` depois de haver recomendações) antes de rodar
+   o piloto; até lá, `weekly-exploration` deve falhar por falta de playlist
+   gerada pelo LB.
 2. **Conflito com o DroppedNeedle:** o DroppedNeedle na `player` também lê
    `downloads` do `slskd` e pode importar automaticamente. O Explo move o
    `.opus` de `/slskd` para `/data` (`library/explo`). Antes de habilitar

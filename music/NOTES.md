@@ -7,9 +7,10 @@
 > Explo e **implantação do Explo na LXC `player`**; ver §15). Host + LXC
 > `10.10.10.230` + player `10.10.10.66` + OCI. O Explo está **no ar e
 > saudável na player** (UI/HTTPS, Navidrome via conta admin de serviço,
-> API key própria no slskd); faltam só o token do ListenBrainz
-> (`wizard_complete=false`) e resolver o conflito DN×Explo na fila
-> `downloads` antes de qualquer download real.
+> API key própria no slskd); ListenBrainz configurado (`krazer`, token válido,
+> `wizard_complete=true`), porém a conta ainda não tem histórico/recomendações
+> (`createdfor` sem playlists; recomendações/top `204`). Falta resolver o
+> conflito DN×Explo na fila `downloads` antes de qualquer download real.
 > Para o passo a passo operacional de cada serviço, ver
 > [`slskd/README.md`](slskd/README.md),
 > [`droppedneedle/README.md`](droppedneedle/README.md),
@@ -230,7 +231,7 @@ preservados" sem reconferir.
 | `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
 | `music/droppedneedle/docker-compose.player.yaml` | **Atual**: DN rootful na LXC `player` (host net, `/mnt/hd1/Music:/data`, imagem `localhost/droppedneedle:3.5.0-opus-arm64`). O `docker-compose.yaml` da pasta é legado rootless da LXC 230. |
 | `music/navidrome/docker-compose.player.yaml` + `README.md` | **Atual**: Navidrome rootful na **LXC Alma do Transpeed** (`10.10.10.66`, `:4533`), lê `/mnt/hd1/Music/library` ro. O `docker-compose.yaml` é variante rootless alternativa. |
-| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose da **LXC `player`** (`docker-compose.player.yaml`), exemplos de env, `patches/opus-migration.patch`, `build-player.sh` (ARM64 híbrido) e `build.sh` x86 de referência. **Implantado na player** em 2026-12-25, saudável; faltam token ListenBrainz e isolamento DN×Explo (§15). |
+| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose da **LXC `player`** (`docker-compose.player.yaml`), exemplos de env, `patches/opus-migration.patch`, `build-player.sh` (ARM64 híbrido) e `build.sh` x86 de referência. **Implantado na player** em 2026-12-25, saudável; ListenBrainz `krazer` configurado (conta ainda sem histórico/playlists); falta isolar DN×Explo (§15). |
 | `music/downtify/` + `README.md` | Downtify 3.16.1 na LXC 230 (`:8000`, `https://downtify.home.lan`), grava direto em `library`. |
 | `music/NOTES.md` | Este documento. |
 
@@ -745,7 +746,7 @@ por timeout de TLS.
 | Chave WireGuard do Gluetun | `music/slskd/.env` (só LXC 230, `600`, backup `.env.pre-gluetun.bak`) | Peer `10.66.66.7/32` na `wg0` da OCI; chave privada nunca no repo/prompts. O slskd não recebe essas variáveis no ambiente. |
 | Admin Downtify | `music/downtify/admin-credentials.txt` (só LXC 230, `600`) | Senha inicial `admin`/`downtify` já trocada; nunca colar valor. Cookies YouTube/chaves ficam em `music/downtify/data/` (SQLite local, ignorado pelo git). |
 | UI do Explo | `/opt/explo/.env` na LXC `player` (`600`) | `EXPLO_UI_USERNAME=explo`/`EXPLO_UI_PASSWORD` forte gerada; o compose recusa subir sem elas. Nunca no repo/logs. |
-| Runtime/segredos do Explo | `/opt/explo/state/.env` na LXC `player` (`600`) | `SYSTEM_*` (conta admin de serviço `explo` do Navidrome, senha só aqui), `SLSKD_API_KEY` e (pendente) token ListenBrainz. `state/` é local (rootfs da LXC, bind `:Z`) e ignorado pelo git; `state/data/` guarda logs/cache. |
+| Runtime/segredos do Explo | `/opt/explo/state/.env` na LXC `player` (`600`) | `SYSTEM_*` (conta admin de serviço `explo` do Navidrome, senha só aqui), `SLSKD_API_KEY` e `LISTENBRAINZ_USER`/`LISTENBRAINZ_USER_TOKEN` (`krazer`, token validado). `state/` é local (rootfs da LXC, bind `:Z`) e ignorado pelo git; `state/data/` guarda logs/cache. |
 | Admin DN | `/opt/droppedneedle/admin-credentials.txt` na LXC `player` (só rootfs local, `600`) | Login API: `POST /api/v3/auth/login {username,password,transport:"bearer"}` → Bearer. **Não colar valores em prompt/commit/log.** |
 | Chave de criptografia DN | `/opt/droppedneedle/config/data_enc.key` na LXC `player` (só rootfs local) | Sem ela o banco existente não abre as credenciais salvas. Backup obrigatoriamente junto. |
 | Dados locais do DN | `/opt/droppedneedle/{config,cache,plugins,imports}` na LXC `player` | SQLite/cache/segredos só no rootfs da LXC, nunca no ex-FAT/CIFS; o compose atual (`docker-compose.player.yaml`) não usa `.env` (env inline + `/mnt/hd1/Music:/data`). |
@@ -1026,7 +1027,7 @@ sonic-bridge consulta ("who sounds alike?").
 | Gluetun | **Ativo** na LXC 230: `gluetun` com `NET_ADMIN`+`/dev/net/tun`, `tun0` peer `10.66.66.7/32` na `wg0` da OCI; kill switch; slskd em `network_mode: service:gluetun`; web/API `5030/5031` na LXC e Soulseek `50300/50301` via DNAT OCI→`10.66.66.7`; DNS `1.1.1.1` pelo túnel (§14 e `music/slskd/README.md`) | Rollback: restaurar backups OCI (`rules.v4`/`wg0.conf`) e voltar slskd para host network. DNAT antigo do host VPN (`10.10.10.23`) preservado como legado. |
 | Jellyfin escaneando música | **Não** — Jellyfin é só vídeos (NanoPi R3S/gateway, CIFS/NFS de filmes/séries/animes, ver Obsidian `Linux/Openwrt/Machines/NanoPi R3S/Docker Composes/Jellyfin.md`) | Decisão do usuário (2026-12-22): Jellyfin só vídeos; música via Navidrome. |
 | Navidrome | **Em produção** na LXC `player` (`10.10.10.66:4533`, DNAT do host, admin `juca`; ver Obsidian e `music/navidrome/README.md`), com plugin `bliss` 0.1.3 e bliss-bridge v0.4.1 | Plugin/playlist semanal validados; ver nota Obsidian para detalhes. |
-| Explo (complementar) | **Implantado e saudável na LXC `player`** (`http://10.10.10.66:7288`, `https://explo.home.lan`, imagem `localhost/explo:1.2.0-opus-arm64`, compose em `/opt/explo`, library `library/explo`); UI/health/refresh-only validados; conta admin de serviço `explo` no Navidrome e API key própria no slskd criadas | Faltam `LISTENBRAINZ_USER`/`LISTENBRAINZ_USER_TOKEN` (`wizard_complete=false`) e isolar o conflito DN×Explo na fila `downloads`; rodar `--download-mode=skip` e depois uma faixa de teste antes de habilitar downloads/agenda (§15). |
+| Explo (complementar) | **Implantado e saudável na LXC `player`** (`http://10.10.10.66:7288`, `https://explo.home.lan`, imagem `localhost/explo:1.2.0-opus-arm64`, compose em `/opt/explo`, library `library/explo`); UI/health/refresh-only validados; conta admin de serviço `explo` no Navidrome, API key própria no slskd e ListenBrainz `krazer` (token válido, `wizard_complete=true`) configurados | Conta LB sem histórico/recomendações ainda (`createdfor` sem playlists, recomendações/top 204); isolar conflito DN×Explo na fila `downloads`; depois `--download-mode=skip` e uma faixa de teste antes de habilitar downloads/agenda (§15). |
 
 ---
 
@@ -1242,10 +1243,14 @@ isolamento DN×Explo.
       (UI), `/opt/explo/state/.env` (senha da conta admin de serviço
       `explo` do Navidrome e `SLSKD_API_KEY`) e chave `explo` no
       `slskd.yml` real da LXC 230; `slskd` reiniciado e API validada.
-- [ ] Preencher `LISTENBRAINZ_USER`/`LISTENBRAINZ_USER_TOKEN` (via UI em
-      `https://explo.home.lan` ou `state/.env`); token não encontrado, não
-      inventar. Enquanto vazio, `wizard_complete=false` e o Explo avisa
-      “Provide a ListenBrainz user token” nos logs.
+- [x] Preencher `LISTENBRAINZ_USER=krazer`/`LISTENBRAINZ_USER_TOKEN` em
+      `/opt/explo/state/.env` (token só na player; nunca no repo/notas),
+      `WIZARD_COMPLETE=true`; API `validate-token` 200 `valid=true`
+      `user_name=krazer`. **Conta ainda sem histórico:** `createdfor` →
+      `count=25, playlist_count=0, playlists=[]`; recomendações e top
+      recordings → HTTP 204. O piloto `weekly-exploration` depende de o LB
+      gerar playlist (scrobbles/histórico) ou de playlist importada/`api`
+      após haver recomendações.
 - [ ] Resolver o conflito DroppedNeedle × Explo na fila `downloads` antes de
       habilitar downloads (o Explo move o `.opus` para `library/explo`; o DN
       também pode tentar importar o mesmo arquivo). Não ligar
@@ -1300,9 +1305,20 @@ em 2026-12-25; segredos só nas máquinas, nada impresso em logs/respostas.
   `POST /api/ui/login` com o usuário `explo` 200 + `auth/status`
   `{"auth_disabled":false,"authenticated":true}`; `/api/ui/config` expõe só
   as chaves preenchidas (sem imprimir valores).
-- **Pendente:** token/usuário ListenBrainz (bloqueia o piloto), conflito
+- **ListenBrainz (2026-12-25, após credenciais do usuário):**
+  `LISTENBRAINZ_USER=krazer` + token gravados em `/opt/explo/state/.env`
+  (modo `600`, valor nunca impresso), `WIZARD_COMPLETE=true` no mesmo
+  arquivo; `setup-status` passou a `{"wizard_complete":true}` e
+  `/api/ui/config` autenticado mostra `LISTENBRAINZ_USER=krazer` e token
+  presente. `GET https://api.listenbrainz.org/1/validate-token` → 200
+  `{"valid":true,"user_name":"krazer"}`. Porém
+  `user/krazer/playlists/createdfor` → `playlist_count=0, playlists=[]` e
+  `cf/recommendation/user/krazer/recording` / `stats/.../recordings` → 204
+  (conta sem histórico ainda). Nenhum download executado.
+- **Pendente:** histórico/playlist gerada no ListenBrainz para `krazer`
+  (bloqueia o piloto `weekly-exploration` no modo `playlist`), conflito
   DN×Explo na fila `downloads` (bloqueia download real) e teste com faixa
-  única. Sem downloads executados nesta implantação.
+  única.
 
 ### 15.5 Riscos e pontos de atenção
 
