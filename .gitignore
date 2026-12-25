@@ -69,6 +69,10 @@ music/downtify/.env
 music/downtify/admin-credentials.txt
 music/downtify/data/*
 !music/downtify/data/.gitkeep
+music/explo/.env
+music/explo/state/*
+!music/explo/state/.gitkeep
+music/explo/state/.env
 music/sonic-bridge/fingerprints.db*
 music/bliss-bridge/analyzer/target/
 music/bliss-bridge/data/

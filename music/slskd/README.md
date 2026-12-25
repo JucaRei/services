@@ -5,10 +5,13 @@ Componente de download do fluxo de música self-hosted: o `slskd` roda no LXC
 Soulseek exclusivamente pelo túnel WireGuard do **Gluetun** (peer dedicado
 `10.66.66.7/32` na `wg0` da OCI `155.181.176.184`).
 Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
-`.flac` para `.opus` (128k VBR) no mesmo diretório de `downloads`; o
-DroppedNeedle importa e tagueia o `.opus` em
-`/mnt/transpeed1/Music/library`, que o Navidrome escaneia p/ streaming de
-música. O Jellyfin desta casa é **só p/ vídeos** (NanoPi/gateway, shares de
+formatos baixados (`.flac`, `.mp3`, `.m4a`, `.wav`, `.ape`, `.wv`) para
+`.opus` (128k VBR) no mesmo diretório de `downloads`; o DroppedNeedle importa
+e tagueia o `.opus` em `/mnt/transpeed1/Music/library`, que o Navidrome
+escaneia p/ streaming de música. O **Explo** (`../explo/`) é um segundo
+consumidor opcional da API do slskd: aguarda o hook gerar o `.opus` e move a
+faixa para `library/explo` (o Navidrome também escaneia essa subpasta). O
+Jellyfin desta casa é **só p/ vídeos** (NanoPi/gateway, shares de
 filmes/séries/animes) — não escaneia a library de música.
 
 > Implementa o bloco `slskd + Gluetun` do diagrama de referência: o
@@ -21,7 +24,10 @@ filmes/séries/animes) — não escaneia a library de música.
 > O fluxo FLAC → Opus é aceito na importação automática do DroppedNeedle
 > (patch `../droppedneedle/patches/opus-import.patch`): o `.opus` fica em
 > `downloads` e é importado para `library` sem conversão posterior para
-> `.m4a`.
+> `.m4a`. O Explo tem patch próprio (`../explo/patches/opus-migration.patch`)
+> para esperar o hook e mover o `.opus`; **não** deixe DroppedNeedle e Explo
+> disputando a mesma fila de downloads ao mesmo tempo (ver
+> `../explo/README.md`).
 
 ---
 
@@ -54,7 +60,7 @@ wg0 OCI (peer 10.66.66.7/32) ◄── Gluetun (netns compartilhado com slskd)
     │                              ├─ 5030/5031 web/API (publicadas na LXC)
     │                              ├─ TUN: /dev/net/tun concedido no CT 230
     │                              ├─ /mnt/transpeed1/Music/downloads
-    │                              │       └─ hook flac2opus.sh (FLAC -> Opus 128k VBR)
+    │                              │       └─ hook flac2opus.sh (convertíveis -> Opus 128k VBR)
     │                              ├─ /mnt/transpeed1/Music/share-temp
     │                              └─ /mnt/transpeed1/Music/library
     │                                           ▲
@@ -76,7 +82,7 @@ wg0 OCI (peer 10.66.66.7/32) ◄── Gluetun (netns compartilhado com slskd)
 | `docker-compose.yaml` | Orquestração Podman rootless: serviço `gluetun` (kill switch WireGuard, portas `5030/5031`, firewall) + `slskd` com `network_mode: service:gluetun` (env explícito, sem a chave WireGuard), volumes, healthchecks e `SLSKD_CONFIG=/app/config/slskd.yml`. |
 | `.env.example` | Modelo de `.env` (credenciais do slskd, `MUSIC_BASE_PATH` e variáveis do Gluetun/WireGuard, sem chaves reais). |
 | `config/slskd.yml.example` | Configuração no schema atual (`integrations`, `transfers.upload` e `web.authentication.api_keys`), **sem** interpolação de variáveis; o CIDR de exemplo já cobre o IP do Gluetun na rede podman. |
-| `config/scripts/flac2opus.sh` | Hook de pós-download: converte `.flac` → `.opus` 128k VBR no mesmo diretório de `downloads`, valida com `ffprobe`, troca de forma atômica, apaga o `.flac` só após sucesso, restaura em falha e remove diretórios vazios. |
+| `config/scripts/flac2opus.sh` | Hook de pós-download: converte formatos convertíveis (`.flac/.mp3/.m4a/.wav/.ape/.wv`) → `.opus` 128k VBR no mesmo diretório de `downloads`, valida com `ffprobe`, troca de forma atômica, apaga o original só após sucesso, restaura em falha e remove diretórios vazios; `.opus/.ogg` nativos passam como estão. |
 
 ### Credenciais
 
@@ -89,15 +95,24 @@ passadas pelo `.env` diretamente com os nomes de ambiente que o `slskd` lê:
 | `SLSKD_USERNAME` / `SLSKD_PASSWORD` | Login da Web UI / API |
 | `MUSIC_BASE_PATH` | Base dos binds do Transpeed (padrão `/mnt/transpeed1/Music`) |
 
-A chave de API usada pelo DroppedNeedle fica em `config/slskd.yml`
-(`web.authentication.api_keys.droppedneedle.key`), porque o `slskd` também
-não interpola ambiente nessa parte do YAML. Ela não é versionada; o
-`slskd.yml.example` traz apenas um placeholder. Com o slskd no netns do
-Gluetun, chamadas à porta publicada `5030` chegam com origem na rede
-`10.89.0.0/24` (eth0 do Gluetun; o IP pode variar a cada recriação, ex.:
-`10.89.0.3`, `10.89.0.5`); por isso o `cidr` real inclui
-`127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24` (o DroppedNeedle roda na
-LXC `player`, `10.10.10.66`, e acessa `http://10.10.10.230:5030`).
+As chaves de API ficam em `config/slskd.yml`
+(`web.authentication.api_keys.<cliente>.key`), porque o `slskd` também não
+interpola ambiente nessa parte do YAML. Use **uma chave por cliente** para
+revogação/atribuição independentes; elas não são versionadas e o
+`slskd.yml.example` traz apenas placeholders:
+
+- `droppedneedle`: usada pelo DroppedNeedle na LXC `player` (`10.10.10.66`),
+  que acessa `http://10.10.10.230:5030`. `cidr`:
+  `127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24`.
+- `explo` (opcional, se implantar o Explo): usada pelo Explo em host net na
+  própria LXC 230; `cidr`:
+  `127.0.0.1/32,::1/128,10.10.10.230/32,10.89.0.0/24`. Nunca reutilize a
+  chave do DroppedNeedle.
+
+Com o slskd no netns do Gluetun, chamadas à porta publicada `5030` chegam com
+origem na rede `10.89.0.0/24` (eth0 do Gluetun; o IP pode variar a cada
+recriação, ex.: `10.89.0.3`, `10.89.0.5`); por isso o `cidr` real inclui
+`10.89.0.0/24` além dos IPs diretos `127.0.0.1` e dos clientes.
 
 Os segredos do Gluetun (`WIREGUARD_PRIVATE_KEY`, chaves, etc.) ficam **só**
 no `.env` da LXC (modo `600`). O compose repassa essas variáveis apenas ao
@@ -180,11 +195,15 @@ Ao atualizar uma instalação existente, confira:
 3. `.env` aponta `MUSIC_BASE_PATH=/mnt/transpeed1/Music`.
 4. O compose sobe com `SLSKD_CONFIG=/app/config/slskd.yml`; sem isso o
    `slskd` procuraria o YAML em outro caminho (por exemplo `/app/slskd.yml`).
-5. `slskd.yml` tem `web.authentication.api_keys.droppedneedle.key` com uma
-   chave real (16–255 caracteres) e `role: readwrite`; a chave precisa bater
-   com a cadastrada no DroppedNeedle (URL `http://10.10.10.230:5030`), e o
-   `cidr` precisa incluir `10.10.10.66/32` (cliente DN) e `10.89.0.0/24`
-   (origem vista pelo slskd através da porta publicada do Gluetun).
+5. `slskd.yml` tem `web.authentication.api_keys.droppedneedle.key` (e
+   `...explo.key`, se o Explo estiver implantado) com chave real
+   (16–255 caracteres), `role: readwrite` e chaves **distintas** por cliente;
+   a chave do DN precisa bater com a cadastrada no DroppedNeedle (URL
+   `http://10.10.10.230:5030`) e a do Explo com `SLSKD_API_KEY` em
+   `music/explo/state/.env`. O `cidr` do DN precisa incluir
+   `10.10.10.66/32` e `10.89.0.0/24`; o do Explo, `10.10.10.230/32` e
+   `10.89.0.0/24` (origem vista pelo slskd através da porta publicada do
+   Gluetun).
 
 Healthcheck manual/agendado (o Podman rootless sem systemd user não atualiza
 `health` sozinho até rodar o check):
@@ -242,7 +261,10 @@ Disparado pelo evento `DownloadDirectoryComplete`:
 3. Remove diretórios vazios dentro da pasta baixada (inclusive a própria
    pasta do download se ficar vazia), sem apagar `/app/downloads`.
 4. O `.opus` permanece em `downloads`; o DroppedNeedle o importa e tagueia
-   para `library` (sem conversão para `.m4a`).
+   para `library` (sem conversão para `.m4a`). O Explo, quando habilitado,
+   também observa `downloads`, espera a conversão terminar e move o `.opus`
+   para `library/explo`; os dois clientes não devem consumir a mesma fila
+   simultaneamente.
 
 Bitrate configurável pelo ambiente do container, por exemplo
 `OPUS_BITRATE=96k`; o padrão é `128k` (recomendado para manter a faixa de
@@ -330,14 +352,16 @@ Validação feita em 2026-12-23 na LXC:
 - **Hook não executa:** confira os logs do container e se o caminho
   `/app/config/scripts/flac2opus.sh` existe dentro do container
   (`podman exec slskd ls -l /app/config/scripts/`).
-- **DN recebe `401` do slskd (`slskd rejected the API key`) / busca
+- **DN/Explo recebe `401` do slskd (`slskd rejected the API key`) / busca
   `sources_failed` com 0 candidatos:** a chave em
-  `web.authentication.api_keys.droppedneedle.key` do `slskd.yml` real não é
-  a cadastrada no DN. Ao migrar de pasta, copiar o `slskd.yml` **real** da
-  instalação antiga (o `slskd.yml` novo da pasta `music/` nasce com o
-  placeholder `change-me-…`, que o DN não aceita). Conferir sem expor a
-  chave: prefixo (4 chars) + tamanho nos dois lados; o log do slskd mostra
-  `Unknown API key beginning with: XXXX` da chave que o DN apresentou.
+  `web.authentication.api_keys.droppedneedle.key` (ou `explo.key`) do
+  `slskd.yml` real não é a cadastrada no cliente. Ao migrar de pasta, copiar
+  o `slskd.yml` **real** da instalação antiga (o `slskd.yml` novo da pasta
+  `music/` nasce com o placeholder `change-me-…`, que os clientes não
+  aceitam). Conferir sem expor a chave: prefixo (4 chars) + tamanho nos dois
+  lados; o log do slskd mostra `Unknown API key beginning with: XXXX` da
+  chave que o cliente apresentou. Cada cliente deve ter sua própria chave
+  (`droppedneedle` e `explo`), nunca compartilhada.
   Se o log mostrar `Unauthorized request ... IP address 10.89.0.x not
   included in CIDR range(s)`, falta `10.89.0.0/24` no `cidr` da chave (com
   `network_mode: service:gluetun`, a porta publicada chega com origem no IP

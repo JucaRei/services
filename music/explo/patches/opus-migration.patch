@@ -1,0 +1,863 @@
+diff --git a/sample.env b/sample.env
+index f6f3358..95f97fd 100644
+--- a/sample.env
++++ b/sample.env
+@@ -92,6 +92,9 @@ LIBRARY_NAME=
+ # SLSKD_RETRY=5
+ # Number of download attempts for a track (default: 3)
+ # SLSKD_DL_ATTEMPTS=3
++# Minutes to wait for the global flac2opus hook to finish converting a completed
++# slskd download before skipping it (default: 15)
++# SLSKD_CONVERT_TIMEOUT=15
+ 
+ ## Slskd Filtering
+ 
+diff --git a/src/config/config.go b/src/config/config.go
+index 2205cdc..3ccdd35 100644
+--- a/src/config/config.go
++++ b/src/config/config.go
+@@ -157,6 +157,7 @@ type SlskdMon struct {
+ 	Interval int `env:"SLSKD_MONITOR_INTERVAL" env-default:"1"` // in minutes
+ 	StallDuration int `env:"SLSKD_STALL_DURATION" env-default:"15"` // in minutes
+ 	MaxDuration int `env:"SLSKD_MONITOR_MAX_DURATION" env-default:"120"` // in minutes
++	ConvertTimeout int `env:"SLSKD_CONVERT_TIMEOUT" env-default:"15"` // minutes to wait for the flac2opus hook after slskd completes
+ }
+ 
+ type Lidarr struct {
+diff --git a/src/downloader/monitor.go b/src/downloader/monitor.go
+index 00ac2d2..630311d 100644
+--- a/src/downloader/monitor.go
++++ b/src/downloader/monitor.go
+@@ -5,6 +5,7 @@ import (
+ 	"explo/src/models"
+ 	"fmt"
+ 	"log/slog"
++	"path/filepath"
+ 	"strings"
+ 	"time"
+ )
+@@ -18,23 +19,24 @@ type Monitor interface {
+ 
+ type MonitorConfig struct {
+ 	CheckInterval   time.Duration
+-	StallDuration time.Duration
+-	MaxDuration time.Duration
++	StallDuration   time.Duration
++	MaxDuration     time.Duration
++	ConvertTimeout  time.Duration
+ 	MigrateDownload bool
+ 	FromDir         string
+ 	ToDir           string
+-	Service			string
++	Service         string
+ }
+ 
+ type FileStatus struct {
+-	ID               string    `json:"id"`
+-	Filename         string    `json:"filename"`
+-	Size             int       `json:"size"`
+-	State            string    `json:"state"`
+-	BytesTransferred int       `json:"bytesTransferred"`
+-	BytesRemaining   int       `json:"bytesRemaining"`
+-	PercentComplete  float64   `json:"percentComplete"`
+-	QueueID 		 string    `json:"queueID"`
++	ID               string  `json:"id"`
++	Filename         string  `json:"filename"`
++	Size             int     `json:"size"`
++	State            string  `json:"state"`
++	BytesTransferred int     `json:"bytesTransferred"`
++	BytesRemaining   int     `json:"bytesRemaining"`
++	PercentComplete  float64 `json:"percentComplete"`
++	QueueID          string  `json:"queueID"`
+ }
+ 
+ func (c *DownloadClient) MonitorDownloads(tracks []*models.Track, m Monitor) error {
+@@ -73,7 +75,7 @@ func (c *DownloadClient) MonitorDownloads(tracks []*models.Track, m Monitor) err
+ 					LastBytesTransferred: 0,
+ 					Counter:              0,
+ 					LastUpdated:          currentTime,
+-					StartedAt:            currentTime, 
++					StartedAt:            currentTime,
+ 				}
+ 			}
+ 			fileStatus, exists := statuses[track.ID]
+@@ -81,17 +83,83 @@ func (c *DownloadClient) MonitorDownloads(tracks []*models.Track, m Monitor) err
+ 			if !exists {
+ 				tracker.Counter++
+ 				if tracker.Counter >= 2 {
+-					slog.Info("[monitor] track not found in queue after retries, skipping", "service", monCfg.Service,"track title", track.CleanTitle, "track artist", track.MainArtist)
++					slog.Info("[monitor] track not found in queue after retries, skipping", "service", monCfg.Service, "track title", track.CleanTitle, "track artist", track.MainArtist)
+ 					tracker.Skipped = true
+ 				}
+ 				continue
+-			} 
++			}
+ 			tracker.Counter = 0
+ 
+ 			stallTime := currentTime.Sub(tracker.LastUpdated)
+ 			monitoredTime := currentTime.Sub(tracker.StartedAt)
+ 
+-			if (fileStatus.BytesRemaining == 0 && fileStatus.BytesTransferred != 0) || fileStatus.PercentComplete == 100 || strings.Contains(fileStatus.State, "Succeeded") {		
++			if (fileStatus.BytesRemaining == 0 && fileStatus.BytesTransferred != 0) || fileStatus.PercentComplete == 100 || strings.Contains(fileStatus.State, "Succeeded") {
++				if strings.EqualFold(monCfg.Service, "slskd") {
++					remoteFile, parentDir := parsePath(fileStatus.Filename)
++					trackDir := filepath.Join(monCfg.FromDir, parentDir)
++					localFile, state, resolveErr := resolveDownloadedFile(trackDir, remoteFile)
++					if resolveErr != nil {
++						slog.Warn("[monitor] failed inspecting downloaded file", "service", monCfg.Service, "file", fileStatus.Filename, "err", resolveErr)
++						if tracker.CompletedAt.IsZero() {
++							tracker.CompletedAt = currentTime
++						}
++						if conversionTimedOut(currentTime, tracker.CompletedAt, monCfg) {
++							slog.Warn("[monitor] timed out waiting for Opus conversion", "service", monCfg.Service, "title", track.CleanTitle, "file", fileStatus.Filename)
++							tracker.Skipped = true
++							if err = m.Cleanup(*track, fileStatus.QueueID); err != nil {
++								slog.Debug("cleanup failed", logging.RuntimeAttr(err.Error()))
++							}
++						}
++						continue
++					}
++
++					switch state {
++					case LocalFilePending:
++						if tracker.CompletedAt.IsZero() {
++							tracker.CompletedAt = currentTime
++						}
++						if conversionTimedOut(currentTime, tracker.CompletedAt, monCfg) {
++							slog.Warn("[monitor] timed out waiting for Opus conversion", "service", monCfg.Service, "title", track.CleanTitle, "file", fileStatus.Filename)
++							tracker.Skipped = true
++							if err = m.Cleanup(*track, fileStatus.QueueID); err != nil {
++								slog.Debug("cleanup failed", logging.RuntimeAttr(err.Error()))
++							}
++						} else {
++							slog.Debug("[monitor] waiting for Opus conversion", "service", monCfg.Service, "file", fileStatus.Filename, "elapsed", currentTime.Sub(tracker.CompletedAt))
++						}
++						continue
++					case LocalFileMissing:
++						slog.Warn("[monitor] downloaded file not found after Opus conversion, skipping", "service", monCfg.Service, "title", track.CleanTitle, "file", fileStatus.Filename)
++						tracker.Skipped = true
++						if err = m.Cleanup(*track, fileStatus.QueueID); err != nil {
++							slog.Debug("cleanup failed", logging.RuntimeAttr(err.Error()))
++						}
++						continue
++					}
++
++					track.File = localFile
++					if monCfg.MigrateDownload {
++						if err = m.MoveDownload(monCfg.FromDir, monCfg.ToDir, parentDir, track); err != nil {
++							slog.Error("[monitor] failed moving downloaded track, skipping", "service", monCfg.Service, "file", fileStatus.Filename, "err", err)
++							track.Present = false
++							tracker.Skipped = true
++							if err = m.Cleanup(*track, fileStatus.QueueID); err != nil {
++								slog.Debug("cleanup failed", logging.RuntimeAttr(err.Error()))
++							}
++							continue
++						}
++						slog.Info("[monitor] track moved successfully", "service", monCfg.Service)
++					}
++					track.Present = true
++					slog.Info("[monitor] file downloaded successfully", "service", monCfg.Service, "file", fileStatus.Filename)
++					delete(progressMap, key)
++					successDownloads += 1
++					if err = m.Cleanup(*track, fileStatus.QueueID); err != nil {
++						slog.Debug("cleanup failed", logging.RuntimeAttr(err.Error()))
++					}
++					continue
++				}
++
+ 				track.File = fileStatus.Filename
+ 				track.Present = true
+ 				slog.Info("[monitor] file downloaded successfully", "service", monCfg.Service, "file", track.File)
+@@ -148,7 +216,7 @@ func (c *DownloadClient) MonitorDownloads(tracks []*models.Track, m Monitor) err
+ 				continue
+ 			}
+ 		}
+-			// Exit condition: all tracks have been processed or skipped
++		// Exit condition: all tracks have been processed or skipped
+ 		if tracksProcessed(tracks, progressMap) {
+ 			slog.Info("[monitor] Finished", "service", monCfg.Service, "downloaded files", successDownloads, "total tracks", len(tracks))
+ 			return nil
+@@ -157,6 +225,17 @@ func (c *DownloadClient) MonitorDownloads(tracks []*models.Track, m Monitor) err
+ 	return nil
+ }
+ 
++func conversionTimedOut(now, completedAt time.Time, cfg MonitorConfig) bool {
++	timeout := cfg.ConvertTimeout
++	if timeout <= 0 {
++		timeout = cfg.StallDuration
++	}
++	if timeout <= 0 {
++		return false
++	}
++	return now.Sub(completedAt) > timeout
++}
++
+ // Checks if all tracks are processed (either downloaded or skipped)
+ func tracksProcessed(tracks []*models.Track, progressMap map[string]*DownloadMonitor) bool {
+ 	for _, track := range tracks {
+@@ -168,4 +247,4 @@ func tracksProcessed(tracks []*models.Track, progressMap map[string]*DownloadMon
+ 		}
+ 	}
+ 	return true
+-}
+\ No newline at end of file
++}
+diff --git a/src/downloader/opus_local.go b/src/downloader/opus_local.go
+new file mode 100644
+index 0000000..185ea21
+--- /dev/null
++++ b/src/downloader/opus_local.go
+@@ -0,0 +1,115 @@
++package downloader
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++)
++
++// LocalFileState describes whether a downloaded file is ready to be moved
++// into the library after the global flac2opus hook has run.
++type LocalFileState int
++
++const (
++	LocalFileMissing LocalFileState = iota
++	LocalFilePending
++	LocalFileReady
++)
++
++var convertibleAudioExts = map[string]struct{}{
++	".flac": {},
++	".mp3":  {},
++	".m4a":  {},
++	".wav":  {},
++	".ape":  {},
++	".wv":   {},
++}
++
++func isConvertibleAudio(filename string) bool {
++	_, ok := convertibleAudioExts[strings.ToLower(filepath.Ext(filename))]
++	return ok
++}
++
++// resolveDownloadedFile maps the filename reported by slskd to the file that
++// actually exists in trackDir. The global flac2opus hook converts supported
++// formats to <stem>.opus, removing the original only after validating the
++// result. While the hook is running (original still present or hidden
++// temporary files exist) the file is reported as pending so callers wait
++// instead of moving an incomplete or stale file.
++func resolveDownloadedFile(trackDir, reportedFilename string) (string, LocalFileState, error) {
++	reportedFilename = strings.ReplaceAll(reportedFilename, `\`, "/")
++	reportedFilename = filepath.Base(reportedFilename)
++	if reportedFilename == "" || reportedFilename == "." || reportedFilename == string(filepath.Separator) {
++		return "", LocalFileMissing, fmt.Errorf("invalid downloaded filename %q", reportedFilename)
++	}
++
++	if !isConvertibleAudio(reportedFilename) {
++		if isRegularFile(filepath.Join(trackDir, reportedFilename)) {
++			return reportedFilename, LocalFileReady, nil
++		}
++		return "", LocalFileMissing, nil
++	}
++
++	ext := filepath.Ext(reportedFilename)
++	stem := strings.TrimSuffix(reportedFilename, ext)
++	finalFilename := stem + ".opus"
++
++	entries, err := os.ReadDir(trackDir)
++	if err != nil {
++		if os.IsNotExist(err) {
++			return "", LocalFileMissing, nil
++		}
++		return "", LocalFileMissing, fmt.Errorf("read download directory: %w", err)
++	}
++
++	var originalFound, finalFound, hiddenFound bool
++	for _, entry := range entries {
++		name := entry.Name()
++		if name == reportedFilename && isDirEntryFile(entry) {
++			originalFound = true
++		}
++		if name == finalFilename && isDirEntryFile(entry) {
++			finalFound = true
++		}
++		if isHookTempFile(name, reportedFilename, stem) {
++			hiddenFound = true
++		}
++	}
++
++	// Any hidden temporary or a still-present original means the hook has
++	// not finished (or restored the original after a failed conversion).
++	if hiddenFound || originalFound {
++		return "", LocalFilePending, nil
++	}
++	if finalFound {
++		return finalFilename, LocalFileReady, nil
++	}
++	return "", LocalFileMissing, nil
++}
++
++func isHookTempFile(name, originalFilename, stem string) bool {
++	if strings.HasPrefix(name, "."+originalFilename+".flac2opus.") && strings.HasSuffix(name, ".tmp") {
++		return true
++	}
++	if strings.HasPrefix(name, "."+stem+".opus.tmp.") && strings.HasSuffix(name, ".opus") {
++		return true
++	}
++	return false
++}
++
++func isDirEntryFile(entry os.DirEntry) bool {
++	if entry.IsDir() {
++		return false
++	}
++	info, err := entry.Info()
++	if err != nil {
++		return false
++	}
++	return info.Mode().IsRegular()
++}
++
++func isRegularFile(path string) bool {
++	info, err := os.Stat(path)
++	return err == nil && info.Mode().IsRegular()
++}
+diff --git a/src/downloader/opus_local_test.go b/src/downloader/opus_local_test.go
+new file mode 100644
+index 0000000..2ff6872
+--- /dev/null
++++ b/src/downloader/opus_local_test.go
+@@ -0,0 +1,473 @@
++package downloader
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"sync"
++	"testing"
++	"time"
++
++	"explo/src/config"
++	"explo/src/models"
++)
++
++func writeTestFile(t *testing.T, path, content string) {
++	t.Helper()
++	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
++		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
++	}
++	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
++		t.Fatalf("write %s: %v", path, err)
++	}
++}
++
++func TestResolveDownloadedFile(t *testing.T) {
++	tests := []struct {
++		name      string
++		reported  string
++		files     []string
++		wantName  string
++		wantState LocalFileState
++	}{
++		{
++			name:      "flac still present is pending",
++			reported:  "01. Track.flac",
++			files:     []string{"01. Track.flac"},
++			wantState: LocalFilePending,
++		},
++		{
++			name:      "converted opus is ready",
++			reported:  "01. Track.flac",
++			files:     []string{"01. Track.opus"},
++			wantName:  "01. Track.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "mp3 converted to opus is ready",
++			reported:  "Song.MP3",
++			files:     []string{"Song.opus"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "m4a converted to opus is ready",
++			reported:  "Song.m4a",
++			files:     []string{"Song.opus"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "wav converted to opus is ready",
++			reported:  "Song.wav",
++			files:     []string{"Song.opus"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "ape converted to opus is ready",
++			reported:  "Song.ape",
++			files:     []string{"Song.opus"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "wv converted to opus is ready",
++			reported:  "Song.wv",
++			files:     []string{"Song.opus"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "hidden original temp keeps pending",
++			reported:  "Song.flac",
++			files:     []string{".Song.flac.flac2opus.1234.tmp"},
++			wantState: LocalFilePending,
++		},
++		{
++			name:      "hidden opus temp keeps pending",
++			reported:  "Song.flac",
++			files:     []string{".Song.opus.tmp.1234.opus"},
++			wantState: LocalFilePending,
++		},
++		{
++			name:      "final opus with leftover hidden temp is pending",
++			reported:  "Song.flac",
++			files:     []string{"Song.opus", ".Song.flac.flac2opus.99.tmp"},
++			wantState: LocalFilePending,
++		},
++		{
++			name:      "original and converted both present is pending",
++			reported:  "Song.flac",
++			files:     []string{"Song.flac", "Song.opus"},
++			wantState: LocalFilePending,
++		},
++		{
++			name:      "opus reported as opus is ready",
++			reported:  "Song.opus",
++			files:     []string{"Song.opus"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "ogg is not converted",
++			reported:  "Song.ogg",
++			files:     []string{"Song.ogg"},
++			wantName:  "Song.ogg",
++			wantState: LocalFileReady,
++		},
++		{
++			name:      "missing file",
++			reported:  "Song.flac",
++			files:     []string{"Other.opus"},
++			wantState: LocalFileMissing,
++		},
++		{
++			name:      "unrelated hidden temp does not block",
++			reported:  "Song.flac",
++			files:     []string{"Song.opus", ".Other.flac.flac2opus.1.tmp"},
++			wantName:  "Song.opus",
++			wantState: LocalFileReady,
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			dir := t.TempDir()
++			for _, name := range tc.files {
++				writeTestFile(t, filepath.Join(dir, name), "data")
++			}
++			name, state, err := resolveDownloadedFile(dir, tc.reported)
++			if err != nil {
++				t.Fatalf("resolveDownloadedFile() error = %v", err)
++			}
++			if state != tc.wantState {
++				t.Fatalf("state = %v, want %v", state, tc.wantState)
++			}
++			if name != tc.wantName {
++				t.Fatalf("name = %q, want %q", name, tc.wantName)
++			}
++		})
++	}
++}
++
++func TestResolveDownloadedFileUnicodeAndDots(t *testing.T) {
++	dir := t.TempDir()
++	writeTestFile(t, filepath.Join(dir, "01. Canção.2024.opus"), "data")
++
++	name, state, err := resolveDownloadedFile(dir, "01. Canção.2024.flac")
++	if err != nil {
++		t.Fatalf("resolveDownloadedFile() error = %v", err)
++	}
++	if state != LocalFileReady {
++		t.Fatalf("state = %v, want LocalFileReady", state)
++	}
++	if name != "01. Canção.2024.opus" {
++		t.Fatalf("name = %q, want %q", name, "01. Canção.2024.opus")
++	}
++}
++
++func TestSlskdMoveDownloadPrefersConvertedOpus(t *testing.T) {
++	root := t.TempDir()
++	srcDir := filepath.Join(root, "downloads")
++	destDir := filepath.Join(root, "library", "explo")
++	albumDir := filepath.Join(srcDir, "Some Album")
++	writeTestFile(t, filepath.Join(albumDir, "01. Song.flac"), "flac")
++	writeTestFile(t, filepath.Join(albumDir, "01. Song.opus"), "opus")
++
++	client := &Slskd{Cfg: config.Slskd{}}
++	track := &models.Track{
++		CleanTitle: "Song",
++		MainArtist: "Artist",
++		Album:      "Some Album",
++		File:       `C:\Music\Some Album\01. Song.flac`,
++	}
++
++	// Original still exists: the hook is not done, so MoveDownload must wait.
++	if err := client.MoveDownload(srcDir, destDir, "Some Album", track); err == nil {
++		t.Fatal("MoveDownload() succeeded while original FLAC still present")
++	}
++	if _, err := os.Stat(filepath.Join(destDir, "01. Song.opus")); !os.IsNotExist(err) {
++		t.Fatalf("destination should not exist while pending: %v", err)
++	}
++
++	// Hook completed: only the validated .opus remains.
++	if err := os.Remove(filepath.Join(albumDir, "01. Song.flac")); err != nil {
++		t.Fatalf("remove flac: %v", err)
++	}
++	if err := client.MoveDownload(srcDir, destDir, "Some Album", track); err != nil {
++		t.Fatalf("MoveDownload() error = %v", err)
++	}
++	if track.File != "01. Song.opus" {
++		t.Fatalf("track.File = %q, want %q", track.File, "01. Song.opus")
++	}
++	data, err := os.ReadFile(filepath.Join(destDir, "01. Song.opus"))
++	if err != nil {
++		t.Fatalf("read destination: %v", err)
++	}
++	if string(data) != "opus" {
++		t.Fatalf("destination content = %q, want %q", data, "opus")
++	}
++	if _, err := os.Stat(filepath.Join(albumDir, "01. Song.opus")); !os.IsNotExist(err) {
++		t.Fatalf("source opus should have been moved: %v", err)
++	}
++}
++
++func TestSlskdMoveDownloadUpdatesPathTemplateExtension(t *testing.T) {
++	root := t.TempDir()
++	srcDir := filepath.Join(root, "downloads")
++	destDir := filepath.Join(root, "library", "explo")
++	writeTestFile(t, filepath.Join(srcDir, "Album", "Track.opus"), "opus")
++
++	client := &Slskd{Cfg: config.Slskd{
++		PathTemplate: "{{Artist}}/{{Album}}/{{File}}",
++	}}
++	track := &models.Track{
++		CleanTitle: "Track",
++		MainArtist: "Artist",
++		Album:      "Album",
++		File:       "Album/Track.mp3",
++	}
++	if err := client.MoveDownload(srcDir, destDir, "Album", track); err != nil {
++		t.Fatalf("MoveDownload() error = %v", err)
++	}
++	if track.File != "Track.opus" {
++		t.Fatalf("track.File = %q, want %q", track.File, "Track.opus")
++	}
++	if _, err := os.Stat(filepath.Join(destDir, "Artist", "Album", "Track.opus")); err != nil {
++		t.Fatalf("destination missing with .opus extension: %v", err)
++	}
++}
++
++func TestConversionTimedOut(t *testing.T) {
++	now := time.Now()
++	cfg := MonitorConfig{ConvertTimeout: 15 * time.Minute}
++	if conversionTimedOut(now, now.Add(-14*time.Minute), cfg) {
++		t.Fatal("should not time out before ConvertTimeout")
++	}
++	if !conversionTimedOut(now, now.Add(-16*time.Minute), cfg) {
++		t.Fatal("should time out after ConvertTimeout")
++	}
++	cfg.ConvertTimeout = 0
++	cfg.StallDuration = 5 * time.Minute
++	if !conversionTimedOut(now, now.Add(-6*time.Minute), cfg) {
++		t.Fatal("should fall back to StallDuration")
++	}
++}
++
++type fakeMonitor struct {
++	mu        sync.Mutex
++	cfg       MonitorConfig
++	statuses  map[string]FileStatus
++	ticksCh   chan struct{}
++	moved     bool
++	moveCalls int
++	movedFile string
++	moveErr   error
++	cleaned   int
++}
++
++func (f *fakeMonitor) GetDownloadStatus([]*models.Track) (map[string]FileStatus, error) {
++	if f.ticksCh != nil {
++		select {
++		case f.ticksCh <- struct{}{}:
++		default:
++		}
++	}
++	return f.statuses, nil
++}
++
++func (f *fakeMonitor) GetConf() (MonitorConfig, error) {
++	return f.cfg, nil
++}
++
++func (f *fakeMonitor) MoveDownload(srcDir, destDir, trackPath string, track *models.Track) error {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.moveCalls++
++	if f.moveErr != nil {
++		return f.moveErr
++	}
++	f.moved = true
++	f.movedFile = track.File
++	return nil
++}
++
++func (f *fakeMonitor) Cleanup(models.Track, string) error {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.cleaned++
++	return nil
++}
++
++func monitorTestTrack() *models.Track {
++	return &models.Track{
++		ID:         "track-id",
++		CleanTitle: "Song",
++		MainArtist: "Artist",
++		Album:      "Album",
++		File:       `C:\Music\Album\Song.flac`,
++	}
++}
++
++func monitorTestConfig(fromDir, toDir string) MonitorConfig {
++	return MonitorConfig{
++		CheckInterval:   2 * time.Millisecond,
++		StallDuration:   time.Hour,
++		MaxDuration:     time.Hour,
++		ConvertTimeout:  time.Hour,
++		MigrateDownload: true,
++		FromDir:         fromDir,
++		ToDir:           toDir,
++		Service:         "slskd",
++	}
++}
++
++func monitorTestStatus() map[string]FileStatus {
++	return map[string]FileStatus{
++		"track-id": {
++			ID:              "file-id",
++			Filename:        `C:\Music\Album\Song.flac`,
++			State:           "Completed",
++			PercentComplete: 100,
++			QueueID:         "file-id",
++		},
++	}
++}
++
++func runMonitor(t *testing.T, track *models.Track, mon *fakeMonitor) <-chan error {
++	t.Helper()
++	done := make(chan error, 1)
++	go func() {
++		done <- (&DownloadClient{}).MonitorDownloads([]*models.Track{track}, mon)
++	}()
++	return done
++}
++
++func waitMonitor(t *testing.T, done <-chan error) error {
++	t.Helper()
++	select {
++	case err := <-done:
++		return err
++	case <-time.After(3 * time.Second):
++		t.Fatal("timed out waiting for MonitorDownloads to finish")
++		return nil
++	}
++}
++
++func TestMonitorWaitsForOpusConversionBeforeMoving(t *testing.T) {
++	root := t.TempDir()
++	srcDir := filepath.Join(root, "downloads")
++	destDir := filepath.Join(root, "library")
++	albumDir := filepath.Join(srcDir, "Album")
++	writeTestFile(t, filepath.Join(albumDir, "Song.flac"), "flac")
++
++	mon := &fakeMonitor{
++		cfg:      monitorTestConfig(srcDir, destDir),
++		statuses: monitorTestStatus(),
++		ticksCh:  make(chan struct{}, 1),
++	}
++	track := monitorTestTrack()
++	done := runMonitor(t, track, mon)
++
++	// Let a few ticks pass while the original FLAC is still there.
++	for i := 0; i < 3; i++ {
++		select {
++		case <-mon.ticksCh:
++		case <-time.After(3 * time.Second):
++			t.Fatal("monitor did not tick")
++		}
++	}
++	mon.mu.Lock()
++	if mon.moved || mon.cleaned != 0 {
++		mon.mu.Unlock()
++		t.Fatalf("monitor moved/cleaned file while conversion pending: moved=%v cleaned=%d", mon.moved, mon.cleaned)
++	}
++	mon.mu.Unlock()
++	if track.Present {
++		t.Fatal("track marked present while conversion pending")
++	}
++
++	// Hook finished: final .opus exists and original was removed.
++	writeTestFile(t, filepath.Join(albumDir, "Song.opus"), "opus")
++	if err := os.Remove(filepath.Join(albumDir, "Song.flac")); err != nil {
++		t.Fatalf("remove flac: %v", err)
++	}
++
++	if err := waitMonitor(t, done); err != nil {
++		t.Fatalf("MonitorDownloads() error = %v", err)
++	}
++	if !track.Present {
++		t.Fatal("track should be present after successful conversion and move")
++	}
++	if track.File != "Song.opus" {
++		t.Fatalf("track.File = %q, want %q", track.File, "Song.opus")
++	}
++	mon.mu.Lock()
++	defer mon.mu.Unlock()
++	if !mon.moved || mon.movedFile != "Song.opus" {
++		t.Fatalf("moved=%v movedFile=%q, want moved .opus", mon.moved, mon.movedFile)
++	}
++	if mon.cleaned != 1 {
++		t.Fatalf("cleanup calls = %d, want 1", mon.cleaned)
++	}
++}
++
++func TestMonitorTimesOutPendingConversion(t *testing.T) {
++	root := t.TempDir()
++	srcDir := filepath.Join(root, "downloads")
++	albumDir := filepath.Join(srcDir, "Album")
++	writeTestFile(t, filepath.Join(albumDir, "Song.flac"), "flac")
++
++	cfg := monitorTestConfig(srcDir, filepath.Join(root, "library"))
++	cfg.ConvertTimeout = 20 * time.Millisecond
++	mon := &fakeMonitor{cfg: cfg, statuses: monitorTestStatus()}
++	track := monitorTestTrack()
++
++	if err := waitMonitor(t, runMonitor(t, track, mon)); err != nil {
++		t.Fatalf("MonitorDownloads() error = %v", err)
++	}
++	if track.Present {
++		t.Fatal("track should not be present after conversion timeout")
++	}
++	mon.mu.Lock()
++	defer mon.mu.Unlock()
++	if mon.moved {
++		t.Fatal("file should not be moved after conversion timeout")
++	}
++	if mon.cleaned != 1 {
++		t.Fatalf("cleanup calls = %d, want 1", mon.cleaned)
++	}
++}
++
++func TestMonitorMarksSkippedWhenMoveFails(t *testing.T) {
++	root := t.TempDir()
++	srcDir := filepath.Join(root, "downloads")
++	albumDir := filepath.Join(srcDir, "Album")
++	writeTestFile(t, filepath.Join(albumDir, "Song.opus"), "opus")
++
++	mon := &fakeMonitor{
++		cfg:      monitorTestConfig(srcDir, filepath.Join(root, "library")),
++		statuses: monitorTestStatus(),
++		moveErr:  errors.New("disk full"),
++	}
++	track := monitorTestTrack()
++
++	if err := waitMonitor(t, runMonitor(t, track, mon)); err != nil {
++		t.Fatalf("MonitorDownloads() error = %v", err)
++	}
++	if track.Present {
++		t.Fatal("track must not be present when MoveDownload fails")
++	}
++	mon.mu.Lock()
++	defer mon.mu.Unlock()
++	if mon.moveCalls != 1 {
++		t.Fatalf("move calls = %d, want 1", mon.moveCalls)
++	}
++	if mon.moved {
++		t.Fatal("moved should stay false on failed move")
++	}
++	if mon.cleaned != 1 {
++		t.Fatalf("cleanup calls = %d, want 1", mon.cleaned)
++	}
++}
+diff --git a/src/downloader/slskd.go b/src/downloader/slskd.go
+index 6ca3d8b..5ebc600 100644
+--- a/src/downloader/slskd.go
++++ b/src/downloader/slskd.go
+@@ -93,6 +93,7 @@ type DownloadMonitor struct {
+ 	Skipped              bool
+ 	LastUpdated          time.Time
+     StartedAt            time.Time
++	CompletedAt          time.Time
+ }
+ 
+ type Slskd struct {
+@@ -125,6 +126,7 @@ func (c *Slskd) GetConf() (MonitorConfig, error) {
+ 		CheckInterval: time.Duration(c.Cfg.MonitorConfig.Interval) * time.Minute,
+ 		StallDuration: time.Duration(c.Cfg.MonitorConfig.StallDuration) * time.Minute,
+ 		MaxDuration: time.Duration(c.Cfg.MonitorConfig.MaxDuration) * time.Minute,
++		ConvertTimeout: time.Duration(c.Cfg.MonitorConfig.ConvertTimeout) * time.Minute,
+ 		MigrateDownload: c.Cfg.MigrateDL,
+ 		ToDir: c.DownloadDir,
+ 		FromDir: c.Cfg.SlskdDir,
+@@ -495,11 +497,22 @@ func normalize(state string) string{
+ 
+ func (c *Slskd) MoveDownload(srcDir, destDir, trackPath string, track *models.Track) error {
+ 	trackDir := filepath.Join(srcDir, trackPath)
++	localFile, state, err := resolveDownloadedFile(trackDir, track.File)
++	if err != nil {
++		return fmt.Errorf("failed to resolve downloaded file: %w", err)
++	}
++	switch state {
++	case LocalFilePending:
++		return fmt.Errorf("downloaded file is still pending Opus conversion: %s", track.File)
++	case LocalFileMissing:
++		return fmt.Errorf("downloaded file not found: %s", track.File)
++	}
+ 
++	srcFile := filepath.Join(trackDir, localFile)
++	track.File = localFile
+ 	if c.Cfg.RenameTrack { // Rename file to {title}-{artist} format
+-		track.File = getFilename(track.CleanTitle, track.MainArtist) + filepath.Ext(track.File)
++		track.File = getFilename(track.CleanTitle, track.MainArtist) + filepath.Ext(localFile)
+ 	}
+-	srcFile := filepath.Join(trackDir, track.File)
+ 	if c.Cfg.OverwriteMetadata {
+ 		metadata := util.BuildffmpegMetadata(*track)
+ 		if err := overwriteMetadata(metadata, srcFile); err != nil {
+diff --git a/src/web/sample.env b/src/web/sample.env
+index f6f3358..95f97fd 100644
+--- a/src/web/sample.env
++++ b/src/web/sample.env
+@@ -92,6 +92,9 @@ LIBRARY_NAME=
+ # SLSKD_RETRY=5
+ # Number of download attempts for a track (default: 3)
+ # SLSKD_DL_ATTEMPTS=3
++# Minutes to wait for the global flac2opus hook to finish converting a completed
++# slskd download before skipping it (default: 15)
++# SLSKD_CONVERT_TIMEOUT=15
+ 
+ ## Slskd Filtering
+ 

@@ -3,12 +3,17 @@
 > Documento de handoff. Relata **o que foi feito, o estado atual verificado,
 > como reproduzir/continuar** e traz **prompts prontos para copiar** para outra
 > sessão, outro agente e outro harness (desktop, web, CLI).
-> Última verificação: **2026-12-23/24** (host + LXC `10.10.10.230` +
-> player `10.10.10.66` + OCI).
+> Última verificação: **2026-12-25** (revisão geral da stack, correções de
+> docs e implementação/testes do patch Opus do Explo; ver §15). Host + LXC
+> `10.10.10.230` + player `10.10.10.66` + OCI. O Explo tem código/patch e
+> arquivos de deploy prontos no repo, mas **ainda não está implantado** (falta
+> build/transferência da imagem e credenciais reais na LXC).
 > Para o passo a passo operacional de cada serviço, ver
 > [`slskd/README.md`](slskd/README.md),
-> [`droppedneedle/README.md`](droppedneedle/README.md) e
-> [`downtify/README.md`](downtify/README.md).
+> [`droppedneedle/README.md`](droppedneedle/README.md),
+> [`downtify/README.md`](downtify/README.md),
+> [`navidrome/README.md`](navidrome/README.md) e
+> [`explo/README.md`](explo/README.md).
 
 ---
 
@@ -28,20 +33,29 @@
 ```text
 Soulseek ──► Gluetun (tun0 10.66.66.7, kill switch) ──► slskd (LXC 10.10.10.230, :5030/:5031)
                 ▲ túnel WireGuard aninhado, peer .7 na wg0 da OCI
-                │  baixa FLAC em /app/downloads  (= /mnt/transpeed1/Music/downloads)
+                │  baixa em /app/downloads (= /mnt/transpeed1/Music/downloads)
                 │  hook DownloadDirectoryComplete: flac2opus.sh
-                ▼  converte NO MESMO diretório → .opus 128k VBR (valida, mv atômico)
-            DroppedNeedle (LXC player 10.10.10.66)  [patch Opus]
-                │  localiza .flac remoto → .opus local, ignora tamanho anunciado,
-                │  julga Opus 128k VBR na faixa mp3_320 da receita, importa/tagueia
-                ▼
-            /data/library (= /mnt/transpeed1/Music/library) ──► Navidrome (música)
-            Jellyfin: só vídeos (NanoPi/gateway, outra stack) — não escaneia música
-            /app/share-temp compartilhado pelo slskd (uploads) — 112 .opus convertidos
+                ▼  converte NO MESMO diretório (.flac/.mp3/.m4a/.wav/.ape/.wv)
+                   → .opus 128k VBR (valida, mv atômico)
+            ┌───┴─────────────────────────────────────────────┐
+            ▼                                                 ▼
+  DroppedNeedle (LXC player 10.10.10.66)          Explo (LXC 230, :7288) [opcional/pendente]
+  [patch Opus] importa/tagueia                     [patch Opus] espera .opus e move
+  para /mnt/hd1/Music/library                      para /mnt/transpeed1/Music/library/explo
+  (= /data/library na player;                        (= /mnt/hd1/Music/library/explo no
+   CIFS /mnt/transpeed1/Music na 230)                Transpeed)
+            │                                                 │
+            └──────────────► Navidrome (player 10.10.10.66:4533, library ro) ◄──┘
+                             Jellyfin: só vídeos (outra stack) — não escaneia música
+  /app/share-temp compartilhado pelo slskd (uploads) — 112 .opus convertidos
 
 Downtify (LXC 10.10.10.230, :8000) ──► /downloads = /mnt/transpeed1/Music/library
    SoundCloud validado; YouTube/YT Music bloqueado no IP da OCI sem cookies
 ```
+
+> **Atenção:** DroppedNeedle e Explo leem a mesma pasta `downloads` do
+> `slskd`. Não habilitar downloads dos dois ao mesmo tempo sobre a mesma fila;
+> ver [`explo/README.md`](explo/README.md) (conflito/isolar antes do piloto).
 
 - `slskd` imagem Alpine própria `localhost/slskd-ffmpeg:latest` (binário
   `linux-musl` oficial + `ffmpeg`/`ffprobe`/`jq`), **Gluetun ativo**:
@@ -59,11 +73,19 @@ Downtify (LXC 10.10.10.230, :8000) ──► /downloads = /mnt/transpeed1/Music/
   host`, sem `keep-id`), `:8000` publicada via Caddy em
   `https://downtify.home.lan`; `./data:/data:Z` local, library e `/slskd`
   em CIFS sem `:Z`. Detalhes em [`downtify/README.md`](downtify/README.md).
-- Mídia só em `/mnt/transpeed1/Music` (CIFS, **sem** `:Z`). SQLite/cache do DN
-  **só** nos diretórios locais (`config/`, `cache/`, `plugins/`, `imports/`
-  com `:Z`) dentro do rootfs da LXC — nunca no CIFS.
-- Um bind CIFS único no DN: `${MUSIC_BASE_PATH}:/data`.
-  `SLSKD_DOWNLOADS_PATH=/data/downloads`.
+- Mídia no host Transpeed em `/mnt/hd1/Music` e na LXC 230 via CIFS em
+  `/mnt/transpeed1/Music` (binds CIFS **sem** `:Z`; locais dos serviços com
+  `:Z`). SQLite/cache do DN **só** no rootfs da LXC `player`
+  (`/opt/droppedneedle/{config,cache,plugins,imports}`) — nunca no ex-FAT/CIFS.
+- No DN atual (`player`) um bind único: `/mnt/hd1/Music:/data`;
+  `SLSKD_DOWNLOADS_PATH=/data/downloads`. O compose legado da 230 usava
+  `${MUSIC_BASE_PATH}:/data` via CIFS.
+- **Explo** (LXC 230, quando implantado): `network_mode: host` (`:7288`),
+  `./state:/opt/explo/state:Z` local, `library/explo:/data` e
+  `downloads:/slskd` em CIFS sem `:Z`; imagem local
+  `localhost/explo:1.2.0-opus` (upstream `v1.2.0` + patch Opus). Ainda
+  depende de build/transferência e credenciais (ListenBrainz, usuário admin
+  de serviço do Navidrome, API key própria no slskd) — ver §15.
 - Política DN vigente (na época do deploy): `quality_min=mp3_320`,
   `quality_max=lossless`, `quality_cutoff=lossless`,
   `upgrade_allowed=false`, `max_concurrent_downloads=3`, receita
@@ -199,8 +221,10 @@ preservados" sem reconferir.
 | `music/droppedneedle/patches/opus-import.patch` | Patch DN (1132 linhas, 6 arquivos — ver §3.2). |
 | `music/droppedneedle/Dockerfile.slim` | Build enxuto (preferido hoje). O `Dockerfile` upstream completo também funciona, é só mais lento. |
 | `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
-| `music/droppedneedle/docker-compose.yaml` | DN rootless, host net, `keep-id`, imagem `localhost/droppedneedle:3.5.0-opus`. |
-| `music/navidrome/docker-compose.yaml` + `README.md` | Navidrome na **LXC Alma do Transpeed** (`10.10.10.66`, a instalar), lê `/mnt/hd1/Music/library`. |
+| `music/droppedneedle/docker-compose.player.yaml` | **Atual**: DN rootful na LXC `player` (host net, `/mnt/hd1/Music:/data`, imagem `localhost/droppedneedle:3.5.0-opus-arm64`). O `docker-compose.yaml` da pasta é legado rootless da LXC 230. |
+| `music/navidrome/docker-compose.player.yaml` + `README.md` | **Atual**: Navidrome rootful na **LXC Alma do Transpeed** (`10.10.10.66`, `:4533`), lê `/mnt/hd1/Music/library` ro. O `docker-compose.yaml` é variante rootless alternativa. |
+| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose (LXC 230, host net, `:7288`), exemplos de env, `patches/opus-migration.patch`, `build.sh`. **Ainda não implantado** (§15). |
+| `music/downtify/` + `README.md` | Downtify 3.16.1 na LXC 230 (`:8000`, `https://downtify.home.lan`), grava direto em `library`. |
 | `music/NOTES.md` | Este documento. |
 
 ## 5. Como construir a imagem do DroppedNeedle (caminho recomendado)
@@ -709,15 +733,21 @@ por timeout de TLS.
 | Item | Onde está | Regra |
 | --- | --- | --- |
 | Credenciais Soulseek + login web do `slskd` | `music/slskd/.env` (LXC) `SLSKD_SLSK_*`, `SLSKD_*` | Nunca no YAML (`slskd` não interpola `${VAR}` no YAML). |
-| API key DN↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.droppedneedle` (só LXC) | Bater com a cadastrada no DN; CIDR inclui `10.10.10.66/32` (DN) e `10.89.0.0/24` (origem via Gluetun). |
-| Chave WireGuard do Gluetun | `music/slskd/.env` (só LXC, `600`, backup `.env.pre-gluetun.bak`) | Peer `10.66.66.7/32` na `wg0` da OCI; chave privada nunca no repo/prompts. O slskd não recebe essas variáveis no ambiente. |
-| Admin Downtify | `music/downtify/admin-credentials.txt` (só LXC, `600`) | Senha inicial `admin`/`downtify` já trocada; nunca colar valor. Cookies YouTube/chaves ficam em `music/downtify/data/` (SQLite local, ignorado pelo git). |
-| Admin DN | `music/droppedneedle/admin-credentials.txt` (só LXC, `600`) | Login API: `POST /api/v3/auth/login {username,password,transport:"bearer"}` → Bearer. **Não colar valores em prompt/commit/log.** |
-| Chave de criptografia DN | `music/droppedneedle/config/data_enc.key` (só LXC) | Sem ela o banco existente não abre as credenciais salvas. Backup obrigatoriamente junto. |
-| `.env` DN | `music/droppedneedle/.env` (só LXC) | `TZ`, `MUSIC_BASE_PATH`. |
+| API key DN↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.droppedneedle` (só LXC 230) | Bater com a cadastrada no DN; CIDR inclui `10.10.10.66/32` (DN) e `10.89.0.0/24` (origem via Gluetun). |
+| API key Explo↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.explo` (só LXC 230) | Chave **separada** da do DN; CIDR com `10.10.10.230/32` e `10.89.0.0/24`; o valor tem de bater com `SLSKD_API_KEY` em `music/explo/state/.env`. |
+| Chave WireGuard do Gluetun | `music/slskd/.env` (só LXC 230, `600`, backup `.env.pre-gluetun.bak`) | Peer `10.66.66.7/32` na `wg0` da OCI; chave privada nunca no repo/prompts. O slskd não recebe essas variáveis no ambiente. |
+| Admin Downtify | `music/downtify/admin-credentials.txt` (só LXC 230, `600`) | Senha inicial `admin`/`downtify` já trocada; nunca colar valor. Cookies YouTube/chaves ficam em `music/downtify/data/` (SQLite local, ignorado pelo git). |
+| UI do Explo | `music/explo/.env` (só LXC 230, `600`) | `EXPLO_UI_USERNAME`/`EXPLO_UI_PASSWORD` fortes e únicas; o compose recusa subir sem elas. Nunca no repo/logs. |
+| Runtime/segredos do Explo | `music/explo/state/.env` (só LXC 230, `600`) | Token ListenBrainz, usuário/senha de serviço admin do Navidrome (`SYSTEM_*`) e `SLSKD_API_KEY`. `state/` é local (rootfs da LXC, bind `:Z`) e ignorado pelo git. |
+| Admin DN | `/opt/droppedneedle/admin-credentials.txt` na LXC `player` (só rootfs local, `600`) | Login API: `POST /api/v3/auth/login {username,password,transport:"bearer"}` → Bearer. **Não colar valores em prompt/commit/log.** |
+| Chave de criptografia DN | `/opt/droppedneedle/config/data_enc.key` na LXC `player` (só rootfs local) | Sem ela o banco existente não abre as credenciais salvas. Backup obrigatoriamente junto. |
+| Dados locais do DN | `/opt/droppedneedle/{config,cache,plugins,imports}` na LXC `player` | SQLite/cache/segredos só no rootfs da LXC, nunca no ex-FAT/CIFS; o compose atual (`docker-compose.player.yaml`) não usa `.env` (env inline + `/mnt/hd1/Music:/data`). |
 
-SSH: `juca@10.10.10.230` (sudo sem senha disponível p/ `juca`). Host de API:
-DN `http://10.10.10.230:8688`, slskd `http://10.10.10.230:5030`.
+SSH: `juca@10.10.10.230` (LXC 230, Alpine, Podman rootless, sudo disponível
+p/ `juca`) e `juca@10.10.10.66` (Transpeed/player). Host de API:
+DN `http://10.10.10.66:8688`, Navidrome `http://10.10.10.66:4533`,
+slskd `http://10.10.10.230:5030`, Downtify `http://10.10.10.230:8000`,
+Explo (quando implantado) `http://10.10.10.230:7288`.
 
 ## 9. Troubleshooting rápido
 
@@ -940,6 +970,13 @@ evidencia + novo prompt, e faca commit/push.
   backup tarball na LXC + md5; pastas antigas preservadas até confirmação.
 - Builds/clones fora de `/tmp` (tmpfs volátil) — lição do incidente §3.5.
 - Um bind CIFS único (`/data`), sem `:Z`; locais com `:Z`; MTU 1380 na LXC.
+- DN e Navidrome na LXC `player` (`10.10.10.66`, Podman rootful na LXC);
+  slskd/Gluetun/Downtify/Explo na LXC 230 (Podman rootless), mídia
+  compartilhada via CIFS/exFAT.
+- Explo mantém músicas em Opus: patch espera o hook, move `.opus` para
+  `library/explo` e só marca `Present` após `MoveDownload` OK.
+- **Conflito em aberto:** DroppedNeedle e Explo não devem consumir a mesma
+  fila `downloads` simultaneamente; isolar antes de produção (§15).
 
 
 ## 12. HTTPS no Caddy do gateway (2026-12-22)
@@ -951,6 +988,9 @@ interno, wildcard DNS `*.home.lan` já existia no Technitium):
 - `https://navidrome.home.lan` → `10.10.10.66:4533`
 - `https://downtify.home.lan` → `10.10.10.230:8000` (adicionado em
   2026-12-23, ver §14)
+- `https://explo.home.lan` → `10.10.10.230:7288` (bloco já no
+  `caddy/Caddyfile` do repo; aplicar no harden só após o container do Explo
+  subir — pendente, ver §15)
 
 Validados com `curl -k` (200 nos dois; certs `internal` obtidos no log).
 Blocos versionados em `caddy/Caddyfile` (raiz do repo) e deployados em
@@ -971,13 +1011,14 @@ sonic-bridge consulta ("who sounds alike?").
 
 | Peça do diagrama | Atual | Delta |
 | --- | --- | --- |
-| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan`, `navidrome.home.lan` e `downtify.home.lan` (HTTPS interno, §§12/14) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
+| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan`, `navidrome.home.lan`, `downtify.home.lan` e `explo.home.lan` (bloco pronto no repo; aplicar quando o Explo subir — HTTPS interno, §§12/14/15) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
 | sonic-bridge (custom) | Aposentado (o bliss-bridge + plugin Navidrome `bliss` cobrem similaridade/playlists; `music/sonic-bridge` permanece como histórico) | Futuro/legado. |
 | AudioMuse-AI | Não existe (descartado por exigir ~8 GB RAM; substituído por bliss-bridge) | Futuro só se mudar hardware. |
 | Downtify | **Em produção** na LXC 230 (`:8000`, `https://downtify.home.lan`, imagem `3.16.1`): SoundCloud validado E2E; YouTube/YT Music bloqueado por bot-check do IP da OCI sem cookies; library direto em `/mnt/transpeed1/Music/library` (§14) | Cookies YouTube via UI são opcionais; integração slskd/Navidrome não configurada. |
 | Gluetun | **Ativo** na LXC 230: `gluetun` com `NET_ADMIN`+`/dev/net/tun`, `tun0` peer `10.66.66.7/32` na `wg0` da OCI; kill switch; slskd em `network_mode: service:gluetun`; web/API `5030/5031` na LXC e Soulseek `50300/50301` via DNAT OCI→`10.66.66.7`; DNS `1.1.1.1` pelo túnel (§14 e `music/slskd/README.md`) | Rollback: restaurar backups OCI (`rules.v4`/`wg0.conf`) e voltar slskd para host network. DNAT antigo do host VPN (`10.10.10.23`) preservado como legado. |
 | Jellyfin escaneando música | **Não** — Jellyfin é só vídeos (NanoPi R3S/gateway, CIFS/NFS de filmes/séries/animes, ver Obsidian `Linux/Openwrt/Machines/NanoPi R3S/Docker Composes/Jellyfin.md`) | Decisão do usuário (2026-12-22): Jellyfin só vídeos; música via Navidrome. |
 | Navidrome | **Em produção** na LXC `player` (`10.10.10.66:4533`, DNAT do host, admin `juca`; ver Obsidian e `music/navidrome/README.md`), com plugin `bliss` 0.1.3 e bliss-bridge v0.4.1 | Plugin/playlist semanal validados; ver nota Obsidian para detalhes. |
+| Explo (complementar) | **Código/patch e arquivos de deploy prontos no repo** (`music/explo/`, patch Opus testado; compose `:7288` na LXC 230, library `library/explo`); **não implantado** — faltam build/transferência da imagem no desktop e credenciais reais (ListenBrainz, usuário admin de serviço do Navidrome, API key própria no slskd) | Planejado como cliente opcional de descoberta/importação; `--download-mode=skip` primeiro; validar conflito com DN na fila `downloads` antes de habilitar download (§15). |
 
 ---
 
@@ -1096,3 +1137,117 @@ segredo ficou somente nas máquinas.
 - **Pendências obrigatórias:** nenhuma. Opcionais: cookies YouTube/teste
   YouTube Music, integrações Downtify (slskd/Navidrome), revisão do DNAT
   legado e acompanhamento do inbound real do Soulseek.
+
+---
+
+## 15. Explo + adaptação Opus e revisão da stack (2026-12-25)
+
+Revisão geral da stack a pedido do usuário; decisão para o Explo: **manter
+músicas em Opus** e adaptar o Explo a esperar/localizar o `.opus` gerado pelo
+hook `flac2opus.sh`, sem mover o FLAC/MP3 original. O Explo ainda **não está
+implantado** — o que existe é código/patch validado e arquivos de deploy no
+repo.
+
+### 15.1 Código e patch (`music/explo/patches/opus-migration.patch`)
+
+- Base: Explo **`v1.2.0`**, commit
+  `51449865c526c88f05b246b4d2447efc204854d2`; patch gerado com prefixos
+  `a/`/`b/` e revalidado com `git apply --check` + `git apply` em clone limpo
+  seguido de `go test ./src/downloader/...` e `go vet ./src/downloader/...`
+  (Go 1.25 em container, desktop).
+- `src/downloader/opus_local.go` (novo): `resolveDownloadedFile` resolve o
+  nome remoto anunciado para o arquivo local pós-hook:
+  `.flac/.mp3/.m4a/.wav/.ape/.wv` (case-insensitive) → `<stem>.opus`;
+  `LocalFilePending` enquanto o original existe ou há temporários ocultos
+  (`.<name>.flac2opus.*.tmp`, `.<stem>.opus.tmp.*.opus`); `LocalFileReady`
+  quando só o `.opus` final existe; `LocalFileMissing` se ausente. `.opus` e
+  `.ogg` nativos exigem o próprio arquivo.
+- `src/downloader/monitor.go`: no fluxo `slskd`, não marca `Present` nem faz
+  `Cleanup` durante a conversão; espera até `CompletedAt` +
+  `SLSKD_CONVERT_TIMEOUT` (minutos, default `15`; fallback `StallDuration`);
+  só marca `Present`, incrementa sucesso e limpa após `MoveDownload` OK. Em
+  timeout/falha de move/arquivo ausente, marca a faixa como skipped, limpa o
+  registro e não a inclui na playlist. Caminho legado (Lidarr/outros) intacto.
+- `src/downloader/slskd.go`: `MoveDownload` resolve o arquivo via helper,
+  rejeita pending/missing, usa `.opus` como fonte e atualiza `track.File`;
+  `RenameTrack` usa a extensão da fonte resolvida.
+- `src/config/config.go`: `MonitorConfig.ConvertTimeout` + `SlskdMon`
+  `ConvertTimeout` lendo `SLSKD_CONVERT_TIMEOUT` (default 15).
+- `src/downloader/opus_local_test.go` (novo): cobre pending/ready/missing,
+  temporários ocultos, extensões/Unicode, `MoveDownload` preferindo `.opus`,
+  path template, timeout e monitor (espera conversão, timeout, falha de move).
+- `sample.env` e `src/web/sample.env`: documentam `SLSKD_CONVERT_TIMEOUT`.
+- `EXTENSIONS` padrão continua `flac,mp3,m4a,wav,ape,wv`: `.opus` nativo é
+  aceito pelo patch, mas fica fora do filtro padrão porque
+  `MIN_BITRATE=256` descartaria Opus típico de 128–192 kbps.
+- Obs.: o `Dockerfile` upstream usa tags móveis (`node:20-alpine`,
+  `golang:1.25-alpine`, `python:3.12-alpine`) e o `docker/start.sh` faz
+  `pip install --upgrade yt-dlp` no boot + cron; o stack usa só `slskd` (sem
+  YouTube), mas revisar/pinar se YouTube for habilitado.
+
+### 15.2 Arquivos de deploy no repo
+
+- `music/explo/docker-compose.yaml`: Podman rootless, `in_pod: false`,
+  `network_mode: host` (`:7288`), sem `keep-id`, `PUID=0`/`PGID=0` (root do
+  container rootless mapeia para `juca` no host, como no Downtify), estado
+  local `./state:/opt/explo/state:Z`, library
+  `${MUSIC_BASE_PATH}/library/explo:/data` e
+  `${MUSIC_BASE_PATH}/downloads:/slskd` (CIFS **sem** `:Z`), UI autenticada
+  por `EXPLO_UI_USERNAME`/`EXPLO_UI_PASSWORD`, `EXECUTE_ON_START=false`.
+- Healthcheck Python em `GET /api/ui/setup-status` (público, devolve JSON;
+  rotas de configuração seguem atrás de sessão).
+- `music/explo/.env.example` (Compose) e `explo.env.example` (runtime em
+  `state/.env`): modelos sem segredos. O usuário do Navidrome deve ser um
+  **usuário de serviço admin dedicado** (ex.: `explo`), pois o Explo chama
+  `startScan` e o Navidrome exige admin nesse endpoint; alternativa é usuário
+  comum + `ADMIN_SYSTEM_USERNAME`/`ADMIN_SYSTEM_PASSWORD`.
+- `music/explo/build.sh`: clone raso no desktop no commit fixado, aplica o
+  patch e roda `podman build` da imagem `localhost/explo:1.2.0-opus`;
+  `--save` gera tar para `scp` + `podman load` na LXC 230. **Build no desktop,
+  não na LXC** (1 vCPU).
+- `music/explo/README.md`: runbook completo (pré-requisitos, deploy,
+  piloto `--download-mode=skip`, teste de uma faixa, diagnóstico/rollback).
+- `music/slskd/config/slskd.yml.example`: API keys separadas `droppedneedle`
+  e `explo` (placeholders), `role: readwrite`. O real na LXC 230 precisa
+  ganhar a chave `explo` com
+  `cidr: 127.0.0.1/32,::1/128,10.10.10.230/32,10.89.0.0/24`.
+- `caddy/Caddyfile`: bloco `explo.home.lan` → `10.10.10.230:7288` (TLS
+  interno + CrowdSec); **ainda não aplicado** no harden.
+- `.gitignore`: ignora `music/explo/.env`, `music/explo/state/.env` e
+  `music/explo/state/*`, mantendo `.gitkeep`.
+
+### 15.3 Estado e pendências de implantação
+
+- [ ] Construir a imagem no desktop (`./build.sh --save`), transferir e
+      `podman load` na LXC 230.
+- [ ] Criar credenciais reais **somente na LXC**: `.env` do Compose (UI),
+      `state/.env` (token ListenBrainz, usuário de serviço admin do
+      Navidrome, `SLSKD_API_KEY`) e chave `explo` no `slskd.yml` real;
+      recriar o `slskd` e validar a API sem imprimir segredos.
+- [ ] Resolver o conflito DroppedNeedle × Explo na fila `downloads` antes de
+      habilitar downloads (o Explo move o `.opus` para `library/explo`; o DN
+      também pode tentar importar o mesmo arquivo). Não ligar
+      `SLSKD_MIGRATE_DOWNLOADS=true` em produção antes de teste isolado.
+- [ ] Subir o container, validar healthcheck/UI/login, rodar primeiro
+      `weekly-exploration --download-mode=skip`, depois teste com uma única
+      faixa; só então aplicar o Caddy, incluir no autostart/cron e habilitar
+      agendamento.
+- [ ] Conferir `Navidrome` escaneando `library/explo` (bind ro da library já
+      inclui a subpasta) e o usuário de serviço admin criado na UI.
+
+### 15.4 Riscos e pontos de atenção
+
+- **Competição na fila `downloads`** é o maior risco operacional; isolar
+  fluxos (ex.: desabilitar importação automática do DN para a fila do Explo
+  ou usar outra instância/pasta) e validar com uma faixa antes de produção.
+- **exFAT ~96% cheio** em `/media/juca/Data` (desktop) e risco de corrupção:
+  evitar gravações desnecessárias e planejar backup/fsck; mídia em
+  `/mnt/hd1/Music` (Transpeed) também exige cuidado.
+- **Segurança:** segredos só na LXC (`600`), nunca em repo/docs/prompts/logs;
+  UI do Explo sem login é insegura (o compose exige as variáveis); CrowdSec
+  não é autenticação; não expor `:7288` à Internet.
+- **Tags móveis** em imagens (`gluetun` já pinada por digest; Navidrome e
+  base do Explo não); considerar pinar em manutenção futura.
+- **Patch e upstream:** se atualizar o Explo além da `v1.2.0`, regenerar o
+  patch a partir de `music/explo/patches/opus-migration.patch` e rodar os
+  testes Go novamente.

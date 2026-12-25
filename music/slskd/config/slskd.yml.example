@@ -23,18 +23,23 @@ web:
   port: 5030
   authentication:
     disabled: false
-    # Chave de API para o DroppedNeedle (e outros clientes da API v0).
-    # Substitua por uma chave aleatoria de 16 a 255 caracteres; o CIDR limita
-    # o uso da chave a chamadas locais (DroppedNeedle na mesma LXC/host net).
+    # Chaves de API separadas por cliente da API v0, para revogação e
+    # atribuição independentes. Substitua por chaves aleatórias de 16 a 255
+    # caracteres geradas na LXC (nunca versionar os valores reais); o CIDR
+    # limita cada chave à origem real das chamadas.
     # No slskd (network_mode: service:gluetun), requisições à porta publicada
     # 5030 chegam com origem na rede 10.89.0.0/24 (eth0 do Gluetun, IP pode
     # mudar ao recriar). 10.10.10.66/32 é o DroppedNeedle na player;
-    # 127.0.0.1/::1 são locais.
+    # 10.10.10.230/32 e 127.0.0.1/::1 cobrem o Explo em host net na LXC 230.
     api_keys:
       droppedneedle:
-        key: change-me-long-random-api-key
+        key: change-me-droppedneedle-long-random-api-key
         role: readwrite
         cidr: 127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24
+      explo:
+        key: change-me-explo-long-random-api-key
+        role: readwrite
+        cidr: 127.0.0.1/32,::1/128,10.10.10.230/32,10.89.0.0/24
 
 # Schema atual do slskd: a chave é integrations (plural)
 integrations:

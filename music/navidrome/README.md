@@ -1,30 +1,41 @@
 # `Navidrome` — streaming da library (LXC `player` no Transpeed)
 
-Servidor de música (Subsonic/OpenSubsonic) que lê a **mesma library** que o
-DroppedNeedle popula (`/mnt/transpeed1/Music/library` via CIFS na LXC 230;
-no host Transpeed essa árvore é `/mnt/hd1/Music/`).
+Servidor de música (Subsonic/OpenSubsonic) que lê a **mesma library** que os
+serviços da LXC 230 alimentam (DroppedNeedle, Downtify e, se habilitado, o
+Explo em `library/explo`). No host Transpeed a árvore é `/mnt/hd1/Music/`
+(vista pela LXC 230 via CIFS como `/mnt/transpeed1/Music/`).
 
-> **Estado (2026-12-22): instalado e validado.** LXC **`player`**
+> **Estado (2026-12-25): instalado e validado.** LXC **`player`**
 > (unprivileged, AlmaLinux 9.9) no Transpeed `10.10.10.66`, Navidrome via
 > Podman **rootful dentro da LXC** (padrão do `almadocker`), HTTP 200 em
-> `http://10.10.10.66:4533/ping` e `https://navidrome.home.lan/ping` (Caddy do gateway, TLS interno) (DNAT no host). Scan inicial importou as
-> **43 faixas** da library. Falta só o usuário criar o admin na UI no
-> primeiro acesso.
+> `http://10.10.10.66:4533/ping` e `https://navidrome.home.lan/ping` (Caddy
+> do gateway, TLS interno, DNAT no host). O admin `juca` foi criado pelo
+> usuário (senha fora do repo) e a library recebeu imports reais (álbuns
+> DroppedNeedle e conversões de `share-temp`); o plugin `bliss` está ativo.
+> A contagem de faixas muda a cada import — conferir na UI/API em vez de
+> confiar em um número fixo neste README. Credenciais só na LXC/host.
 
 ## Topologia
 
 ```text
 Transpeed (10.10.10.66, Armbian ARM64)
-├─ lxcbr0 (NAT) ── DNAT :4533 -> 10.0.3.179:4533 (unit lxc-player-nat)
+├─ lxcbr0 (NAT) ── DNAT :4533/:8688 -> 10.0.3.179 (unit lxc-player-nat)
+├─ /mnt/hd1/Music/library (exFAT) ── bind ro para a LXC player
 └─ LXC player (unprivileged, Alma 9.9)
-   └─ navidrome (podman rootful na LXC, host net da LXC) :4533
-      ├─ /opt/navidrome/data -> /data
-      └─ bind ro /mnt/hd1/Music/library -> /music
+   ├─ navidrome (podman rootful na LXC, host net da LXC) :4533
+   │  ├─ /opt/navidrome/data -> /data
+   │  └─ /mnt/hd1/Music/library -> /music (ro)
+   └─ droppedneedle (podman rootful, host net) :8688
+      └─ /mnt/hd1/Music -> /data (rw; inclui library, downloads, share-temp)
+
+LXC 230 (10.10.10.230) vê a mesma mídia via CIFS em
+/mnt/transpeed1/Music/{library,downloads,share-temp} (DroppedNeedle remote
+via API, Downtify e Explo).
 ```
 
 | Caminho no host Transpeed | Caminho na LXC `player` | Uso |
 | --- | --- | --- |
-| `/mnt/hd1/Music/library` | mesmo path (bind `ro` na config LXC) | Áudio importado pelo DroppedNeedle (`.opus` etc.). |
+| `/mnt/hd1/Music/library` | `/mnt/hd1/Music/library` (bind `ro` na config LXC) → `/music` | Áudio importado/convertido (`.opus` etc.), incluindo `library/explo` se o Explo for habilitado. |
 | `~/.local/share/lxc/player/rootfs/opt/navidrome/data` | `/opt/navidrome/data` → `/data` | Banco do Navidrome (local, nunca na library). |
 
 ## LXC `player` — criação e otimizações (unprivileged)
@@ -61,7 +72,8 @@ Host Transpeed (Armbian/systemd):
   `lxc-autostart.service.d/delegate.conf` (sem ele o systemd de dentro das
   LXC falha no `/init.scope` e nada sobe sozinho);
 - cada LXC com `lxc.start.auto=1` na config (`almadocker`, `emulatorjs`, `player`);
-- dentro da `player`: `podman-restart.service` enabled (religa o Navidrome);
+- dentro da `player`: `podman-restart.service` enabled (religa o Navidrome
+  e o DroppedNeedle);
 - no host: unit **`lxc-player-nat.service`** (cópia versionada em
   `host/lxc-player-nat.service`) reaplica o DNAT do `:4533` a cada boot.
 
@@ -77,20 +89,30 @@ systemctl enable podman-restart.service
 curl -s http://127.0.0.1:4533/ping
 ```
 
-Compose usado na `player` (rootful, host-net **da LXC**): imagem oficial
-`deluan/navidrome:latest`, `ND_PORT=4533`, `ND_MUSICFOLDER=/music` (bind ro
-da library), `ND_DATAFOLDER=/data`, `ND_SCANSCHEDULE=1h`,
-`ND_ENABLETRANSCODINGCONFIG=true`.
+Compose realmente usado na `player` é o
+[`docker-compose.player.yaml`](docker-compose.player.yaml) (rootful, host-net
+**da LXC**, cópia em `/opt/navidrome/docker-compose.yaml`): imagem oficial
+`deluan/navidrome:latest` (tag móvel — para produção reprodutível, considerar
+fixar por digest em manutenção futura), `ND_PORT=4533`,
+`ND_MUSICFOLDER=/music` (bind ro da library), `ND_DATAFOLDER=/data`,
+`ND_SCANSCHEDULE=1h`, `ND_ENABLETRANSCODINGCONFIG=true`, além das variáveis
+dos plugins `bliss` (`ND_PLUGINS_ENABLED`, `ND_PLUGINS_AUTORELOAD`,
+`ND_AGENTS=bliss,deezer,listenbrainz`).
 
-> O `docker-compose.yaml` deste diretório é a variante rootless/`keep-id`
-> (padrão LXC 230). Na `player` o Podman é rootful dentro da LXC
-> unprivileged — mesma imagem/env/volumes, sem `userns_mode`.
+> O `docker-compose.yaml` genérico deste diretório é uma variante
+> rootless/`keep-id` alternativa; na `player` o Podman é rootful dentro da
+> LXC unprivileged — mesma imagem/env/volumes, sem `userns_mode`.
 
 ## Notas
 
 - Bind da library é **somente-leitura** e o host usa exFAT (`/mnt/hd1`): o
-  Navidrome só lê/etiqueta no banco dele; escrita na library continua
-  sendo só do DroppedNeedle (via CIFS na LXC 230).
+  Navidrome só lê/etiqueta no banco dele; a escrita na library é feita pelos
+  serviços da LXC 230 via CIFS/SMB (DroppedNeedle, Downtify e Explo, este
+  último em `library/explo`).
+- **Explo:** se habilitado, o Explo chama `startScan` antes de criar a
+  playlist e isso exige um usuário admin no Navidrome. Criar um usuário de
+  serviço exclusivo (ex.: `explo`, com privilégio admin e senha própria) e
+  usá-lo no `music/explo/state/.env`; não reutilizar a senha do admin `juca`.
 - `ND_ENABLETRANSCODINGCONFIG=true`: transcode Opus→MP3/AAC é pela UI;
   a imagem oficial já traz `ffmpeg`.
 - Healthcheck do compose usa `wget` — confirmar que a imagem
@@ -100,8 +122,10 @@ da library), `ND_DATAFOLDER=/data`, `ND_SCANSCHEDULE=1h`,
 
 | Arquivo | Função |
 | --- | --- |
-| `docker-compose.yaml` | Serviço Podman rootless (host net, `keep-id`), porta 4533. |
+| `docker-compose.player.yaml` | **Atual**: serviço Podman rootful na LXC `player` (host net, `/mnt/hd1/Music/library:/music:ro`, plugins bliss). |
+| `docker-compose.yaml` | Variante rootless/`keep-id` (alternativa), porta 4533. |
 | `.env.example` | Modelo de `TZ` e `MUSIC_LIBRARY_PATH` (path do Transpeed). |
+| `host/lxc-player-nat.service` | Unit do host Transpeed que publica o DNAT `:4533` (e `:8688`) para a LXC `player`. |
 | `data/` | Banco do Navidrome (runtime; conteúdo ignorado pelo git). |
 
 ## Plugins: similaridade sônica (`bliss`) e OpenSubsonic `sonicSimilarity`

@@ -1,0 +1,48 @@
+# Explo na LXC Alpine 10.10.10.230 — Podman rootless (juca), host network.
+# Descoberta de playlists no ListenBrainz + downloader slskd adaptado ao hook
+# FLAC/MP3/M4A/WAV/APE/WV -> Opus 128k VBR (patch em patches/opus-migration.patch).
+# x-podman evita o pod padrão do podman-compose (não combina com host net).
+x-podman:
+  in_pod: false
+
+services:
+  explo:
+    image: localhost/explo:1.2.0-opus
+    container_name: explo
+    restart: unless-stopped
+    # Host network: acessa o slskd em http://10.10.10.230:5030 e o Navidrome
+    # em http://10.10.10.66:4533; publica a UI direto em :7288 na LXC.
+    network_mode: host
+    # Sem userns_mode keep-id: o /start.sh upstream roda como root para
+    # ajustar PUID/PGID e executar cron. No Podman rootless, root do container
+    # mapeia para juca no host (como no Downtify), então ./state local e os
+    # binds CIFS 0777 ficam graváveis sem mexer em dono/subuid.
+    environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - PUID=0
+      - PGID=0
+      - WEB_UI=true
+      - WEB_ADDR=:7288
+      # Estado local no rootfs da LXC: config, cache, capas, logs e .env de runtime.
+      - WEB_DATA_PATH=/opt/explo/state/data/
+      - WEB_ENV_PATH=/opt/explo/state/.env
+      # Autenticação própria da UI (obrigatória; nunca versionar os valores).
+      - UI_USERNAME=${EXPLO_UI_USERNAME:?defina EXPLO_UI_USERNAME no .env}
+      - UI_PASSWORD=${EXPLO_UI_PASSWORD:?defina EXPLO_UI_PASSWORD no .env}
+      # Só executa pelo agendamento/manual da UI; não roda no boot do container.
+      - EXECUTE_ON_START=false
+    volumes:
+      # Diretório local (rootfs da LXC) para .env de runtime, cache e logs.
+      - ./state:/opt/explo/state:Z
+      # Biblioteca própria do Explo; o Navidrome lê /mnt/hd1/Music/library.
+      # Bind CIFS: NUNCA usar :Z.
+      - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/library/explo:/data
+      # Mesma pasta de downloads do slskd (o hook converte in-place para .opus
+      # e o Explo move o .opus daqui para /data). Bind CIFS: sem :Z.
+      - ${MUSIC_BASE_PATH:-/mnt/transpeed1/Music}/downloads:/slskd
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:7288/api/ui/setup-status', timeout=3)\""]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      retries: 3

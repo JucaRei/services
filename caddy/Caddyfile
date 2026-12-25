@@ -176,7 +176,8 @@ crowdsec.home.lan {
     tls internal
 }
 
-# Música: DroppedNeedle (LXC 230) e Navidrome (LXC player no Transpeed)
+# Música: DroppedNeedle/Navidrome (LXC player) e Downtify/Explo (LXC 230).
+# CrowdSec não é autenticação de usuário: Downtify e Explo têm login próprio.
 droppedneedle.home.lan {
     import crowdsec_protect
     reverse_proxy 10.10.10.66:8688
@@ -192,6 +193,12 @@ navidrome.home.lan {
 downtify.home.lan {
     import crowdsec_protect
     reverse_proxy 10.10.10.230:8000
+    tls internal
+}
+
+explo.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.230:7288
     tls internal
 }
 
