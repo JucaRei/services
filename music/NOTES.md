@@ -3,11 +3,13 @@
 > Documento de handoff. Relata **o que foi feito, o estado atual verificado,
 > como reproduzir/continuar** e traz **prompts prontos para copiar** para outra
 > sessão, outro agente e outro harness (desktop, web, CLI).
-> Última verificação: **2026-12-25** (revisão geral da stack, correções de
-> docs e implementação/testes do patch Opus do Explo; ver §15). Host + LXC
-> `10.10.10.230` + player `10.10.10.66` + OCI. O Explo tem código/patch e
-> arquivos de deploy prontos no repo, mas **ainda não está implantado** (falta
-> build/transferência da imagem e credenciais reais na LXC).
+> Última verificação: **2026-12-25** (revisão geral da stack, patch Opus do
+> Explo e **implantação do Explo na LXC `player`**; ver §15). Host + LXC
+> `10.10.10.230` + player `10.10.10.66` + OCI. O Explo está **no ar e
+> saudável na player** (UI/HTTPS, Navidrome via conta admin de serviço,
+> API key própria no slskd); faltam só o token do ListenBrainz
+> (`wizard_complete=false`) e resolver o conflito DN×Explo na fila
+> `downloads` antes de qualquer download real.
 > Para o passo a passo operacional de cada serviço, ver
 > [`slskd/README.md`](slskd/README.md),
 > [`droppedneedle/README.md`](droppedneedle/README.md),
@@ -39,11 +41,11 @@ Soulseek ──► Gluetun (tun0 10.66.66.7, kill switch) ──► slskd (LXC 1
                    → .opus 128k VBR (valida, mv atômico)
             ┌───┴─────────────────────────────────────────────┐
             ▼                                                 ▼
-  DroppedNeedle (LXC player 10.10.10.66)          Explo (LXC 230, :7288) [opcional/pendente]
+  DroppedNeedle (LXC player 10.10.10.66)          Explo (LXC player 10.10.10.66, :7288)
   [patch Opus] importa/tagueia                     [patch Opus] espera .opus e move
-  para /mnt/hd1/Music/library                      para /mnt/transpeed1/Music/library/explo
-  (= /data/library na player;                        (= /mnt/hd1/Music/library/explo no
-   CIFS /mnt/transpeed1/Music na 230)                Transpeed)
+  para /mnt/hd1/Music/library                      para /mnt/hd1/Music/library/explo
+  (= /data/library na player;                      (binds /data e /slskd em /mnt/hd1/Music;
+   CIFS /mnt/transpeed1/Music na 230)               mesmo exFAT do host Transpeed)
             │                                                 │
             └──────────────► Navidrome (player 10.10.10.66:4533, library ro) ◄──┘
                              Jellyfin: só vídeos (outra stack) — não escaneia música
@@ -80,12 +82,17 @@ Downtify (LXC 10.10.10.230, :8000) ──► /downloads = /mnt/transpeed1/Music/
 - No DN atual (`player`) um bind único: `/mnt/hd1/Music:/data`;
   `SLSKD_DOWNLOADS_PATH=/data/downloads`. O compose legado da 230 usava
   `${MUSIC_BASE_PATH}:/data` via CIFS.
-- **Explo** (LXC 230, quando implantado): `network_mode: host` (`:7288`),
-  `./state:/opt/explo/state:Z` local, `library/explo:/data` e
-  `downloads:/slskd` em CIFS sem `:Z`; imagem local
-  `localhost/explo:1.2.0-opus` (upstream `v1.2.0` + patch Opus). Ainda
-  depende de build/transferência e credenciais (ListenBrainz, usuário admin
-  de serviço do Navidrome, API key própria no slskd) — ver §15.
+- **Explo** (LXC `player`, **implantado** em 2026-12-25): Podman rootful
+  dentro da LXC, `network_mode: host` (`:7288`), compose em
+  `/opt/explo/docker-compose.yaml` (cópia de
+  `music/explo/docker-compose.player.yaml`); `./state:/opt/explo/state:Z`
+  local, `/mnt/hd1/Music/library/explo:/data` e
+  `/mnt/hd1/Music/downloads:/slskd` (exFAT sem `:Z`). Imagem ARM64
+  `localhost/explo:1.2.0-opus-arm64` montada no desktop com
+  `build-player.sh` (runtime oficial arm64 pinada por digest + binário Go
+  cross-compilado). Publicada por DNAT `:7288` no host Transpeed e
+  `https://explo.home.lan` no Caddy. A variante x86 (`docker-compose.yaml` /
+  `build.sh`, LXC 230) é só referência. Ver §15.
 - Política DN vigente (na época do deploy): `quality_min=mp3_320`,
   `quality_max=lossless`, `quality_cutoff=lossless`,
   `upgrade_allowed=false`, `max_concurrent_downloads=3`, receita
@@ -223,7 +230,7 @@ preservados" sem reconferir.
 | `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
 | `music/droppedneedle/docker-compose.player.yaml` | **Atual**: DN rootful na LXC `player` (host net, `/mnt/hd1/Music:/data`, imagem `localhost/droppedneedle:3.5.0-opus-arm64`). O `docker-compose.yaml` da pasta é legado rootless da LXC 230. |
 | `music/navidrome/docker-compose.player.yaml` + `README.md` | **Atual**: Navidrome rootful na **LXC Alma do Transpeed** (`10.10.10.66`, `:4533`), lê `/mnt/hd1/Music/library` ro. O `docker-compose.yaml` é variante rootless alternativa. |
-| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose (LXC 230, host net, `:7288`), exemplos de env, `patches/opus-migration.patch`, `build.sh`. **Ainda não implantado** (§15). |
+| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose da **LXC `player`** (`docker-compose.player.yaml`), exemplos de env, `patches/opus-migration.patch`, `build-player.sh` (ARM64 híbrido) e `build.sh` x86 de referência. **Implantado na player** em 2026-12-25, saudável; faltam token ListenBrainz e isolamento DN×Explo (§15). |
 | `music/downtify/` + `README.md` | Downtify 3.16.1 na LXC 230 (`:8000`, `https://downtify.home.lan`), grava direto em `library`. |
 | `music/NOTES.md` | Este documento. |
 
@@ -734,11 +741,11 @@ por timeout de TLS.
 | --- | --- | --- |
 | Credenciais Soulseek + login web do `slskd` | `music/slskd/.env` (LXC) `SLSKD_SLSK_*`, `SLSKD_*` | Nunca no YAML (`slskd` não interpola `${VAR}` no YAML). |
 | API key DN↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.droppedneedle` (só LXC 230) | Bater com a cadastrada no DN; CIDR inclui `10.10.10.66/32` (DN) e `10.89.0.0/24` (origem via Gluetun). |
-| API key Explo↔slskd | `music/slskd/config/slskd.yml` → `web.authentication.api_keys.explo` (só LXC 230) | Chave **separada** da do DN; CIDR com `10.10.10.230/32` e `10.89.0.0/24`; o valor tem de bater com `SLSKD_API_KEY` em `music/explo/state/.env`. |
+| API key Explo↔slskd | `~/workspace/lab/services/music/slskd/config/slskd.yml` na LXC 230 → `web.authentication.api_keys.explo` | Chave **separada** da do DN (criada em 2026-12-25); CIDR `127.0.0.1/32,::1/128,10.10.10.230/32,10.10.10.66/32,10.0.3.179/32,10.89.0.0/24`; o valor bate com `SLSKD_API_KEY` em `/opt/explo/state/.env` na player. Backups `.bak.pre-explo`/`.bak.pre-explo-cidr` na LXC 230. |
 | Chave WireGuard do Gluetun | `music/slskd/.env` (só LXC 230, `600`, backup `.env.pre-gluetun.bak`) | Peer `10.66.66.7/32` na `wg0` da OCI; chave privada nunca no repo/prompts. O slskd não recebe essas variáveis no ambiente. |
 | Admin Downtify | `music/downtify/admin-credentials.txt` (só LXC 230, `600`) | Senha inicial `admin`/`downtify` já trocada; nunca colar valor. Cookies YouTube/chaves ficam em `music/downtify/data/` (SQLite local, ignorado pelo git). |
-| UI do Explo | `music/explo/.env` (só LXC 230, `600`) | `EXPLO_UI_USERNAME`/`EXPLO_UI_PASSWORD` fortes e únicas; o compose recusa subir sem elas. Nunca no repo/logs. |
-| Runtime/segredos do Explo | `music/explo/state/.env` (só LXC 230, `600`) | Token ListenBrainz, usuário/senha de serviço admin do Navidrome (`SYSTEM_*`) e `SLSKD_API_KEY`. `state/` é local (rootfs da LXC, bind `:Z`) e ignorado pelo git. |
+| UI do Explo | `/opt/explo/.env` na LXC `player` (`600`) | `EXPLO_UI_USERNAME=explo`/`EXPLO_UI_PASSWORD` forte gerada; o compose recusa subir sem elas. Nunca no repo/logs. |
+| Runtime/segredos do Explo | `/opt/explo/state/.env` na LXC `player` (`600`) | `SYSTEM_*` (conta admin de serviço `explo` do Navidrome, senha só aqui), `SLSKD_API_KEY` e (pendente) token ListenBrainz. `state/` é local (rootfs da LXC, bind `:Z`) e ignorado pelo git; `state/data/` guarda logs/cache. |
 | Admin DN | `/opt/droppedneedle/admin-credentials.txt` na LXC `player` (só rootfs local, `600`) | Login API: `POST /api/v3/auth/login {username,password,transport:"bearer"}` → Bearer. **Não colar valores em prompt/commit/log.** |
 | Chave de criptografia DN | `/opt/droppedneedle/config/data_enc.key` na LXC `player` (só rootfs local) | Sem ela o banco existente não abre as credenciais salvas. Backup obrigatoriamente junto. |
 | Dados locais do DN | `/opt/droppedneedle/{config,cache,plugins,imports}` na LXC `player` | SQLite/cache/segredos só no rootfs da LXC, nunca no ex-FAT/CIFS; o compose atual (`docker-compose.player.yaml`) não usa `.env` (env inline + `/mnt/hd1/Music:/data`). |
@@ -747,7 +754,7 @@ SSH: `juca@10.10.10.230` (LXC 230, Alpine, Podman rootless, sudo disponível
 p/ `juca`) e `juca@10.10.10.66` (Transpeed/player). Host de API:
 DN `http://10.10.10.66:8688`, Navidrome `http://10.10.10.66:4533`,
 slskd `http://10.10.10.230:5030`, Downtify `http://10.10.10.230:8000`,
-Explo (quando implantado) `http://10.10.10.230:7288`.
+Explo `http://10.10.10.66:7288` (`https://explo.home.lan`).
 
 ## 9. Troubleshooting rápido
 
@@ -988,9 +995,10 @@ interno, wildcard DNS `*.home.lan` já existia no Technitium):
 - `https://navidrome.home.lan` → `10.10.10.66:4533`
 - `https://downtify.home.lan` → `10.10.10.230:8000` (adicionado em
   2026-12-23, ver §14)
-- `https://explo.home.lan` → `10.10.10.230:7288` (bloco já no
-  `caddy/Caddyfile` do repo; aplicar no harden só após o container do Explo
-  subir — pendente, ver §15)
+- `https://explo.home.lan` → `10.10.10.66:7288` (bloco no
+  `caddy/Caddyfile` do repo; aplicado no harden em 2026-12-25 com backup
+  `Caddyfile.bak.pre-explo`, `caddy validate` OK e `caddy reload`; DNAT
+  `:7288` no host via `lxc-player-nat.service` — ver §15)
 
 Validados com `curl -k` (200 nos dois; certs `internal` obtidos no log).
 Blocos versionados em `caddy/Caddyfile` (raiz do repo) e deployados em
@@ -1011,14 +1019,14 @@ sonic-bridge consulta ("who sounds alike?").
 
 | Peça do diagrama | Atual | Delta |
 | --- | --- | --- |
-| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan`, `navidrome.home.lan`, `downtify.home.lan` e `explo.home.lan` (bloco pronto no repo; aplicar quando o Explo subir — HTTPS interno, §§12/14/15) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
+| Nginx Proxy Manager (HTTPS) | **Caddy existente** no gateway publica `droppedneedle.home.lan`, `navidrome.home.lan`, `downtify.home.lan` e `explo.home.lan` (todos aplicados; Explo → `10.10.10.66:7288`, HTTPS interno, §§12/14/15) | NPM do diagrama é futuro/opcional; Caddy cumpre o papel hoje. |
 | sonic-bridge (custom) | Aposentado (o bliss-bridge + plugin Navidrome `bliss` cobrem similaridade/playlists; `music/sonic-bridge` permanece como histórico) | Futuro/legado. |
 | AudioMuse-AI | Não existe (descartado por exigir ~8 GB RAM; substituído por bliss-bridge) | Futuro só se mudar hardware. |
 | Downtify | **Em produção** na LXC 230 (`:8000`, `https://downtify.home.lan`, imagem `3.16.1`): SoundCloud validado E2E; YouTube/YT Music bloqueado por bot-check do IP da OCI sem cookies; library direto em `/mnt/transpeed1/Music/library` (§14) | Cookies YouTube via UI são opcionais; integração slskd/Navidrome não configurada. |
 | Gluetun | **Ativo** na LXC 230: `gluetun` com `NET_ADMIN`+`/dev/net/tun`, `tun0` peer `10.66.66.7/32` na `wg0` da OCI; kill switch; slskd em `network_mode: service:gluetun`; web/API `5030/5031` na LXC e Soulseek `50300/50301` via DNAT OCI→`10.66.66.7`; DNS `1.1.1.1` pelo túnel (§14 e `music/slskd/README.md`) | Rollback: restaurar backups OCI (`rules.v4`/`wg0.conf`) e voltar slskd para host network. DNAT antigo do host VPN (`10.10.10.23`) preservado como legado. |
 | Jellyfin escaneando música | **Não** — Jellyfin é só vídeos (NanoPi R3S/gateway, CIFS/NFS de filmes/séries/animes, ver Obsidian `Linux/Openwrt/Machines/NanoPi R3S/Docker Composes/Jellyfin.md`) | Decisão do usuário (2026-12-22): Jellyfin só vídeos; música via Navidrome. |
 | Navidrome | **Em produção** na LXC `player` (`10.10.10.66:4533`, DNAT do host, admin `juca`; ver Obsidian e `music/navidrome/README.md`), com plugin `bliss` 0.1.3 e bliss-bridge v0.4.1 | Plugin/playlist semanal validados; ver nota Obsidian para detalhes. |
-| Explo (complementar) | **Código/patch e arquivos de deploy prontos no repo** (`music/explo/`, patch Opus testado; compose `:7288` na LXC 230, library `library/explo`); **não implantado** — faltam build/transferência da imagem no desktop e credenciais reais (ListenBrainz, usuário admin de serviço do Navidrome, API key própria no slskd) | Planejado como cliente opcional de descoberta/importação; `--download-mode=skip` primeiro; validar conflito com DN na fila `downloads` antes de habilitar download (§15). |
+| Explo (complementar) | **Implantado e saudável na LXC `player`** (`http://10.10.10.66:7288`, `https://explo.home.lan`, imagem `localhost/explo:1.2.0-opus-arm64`, compose em `/opt/explo`, library `library/explo`); UI/health/refresh-only validados; conta admin de serviço `explo` no Navidrome e API key própria no slskd criadas | Faltam `LISTENBRAINZ_USER`/`LISTENBRAINZ_USER_TOKEN` (`wizard_complete=false`) e isolar o conflito DN×Explo na fila `downloads`; rodar `--download-mode=skip` e depois uma faixa de teste antes de habilitar downloads/agenda (§15). |
 
 ---
 
@@ -1144,9 +1152,10 @@ segredo ficou somente nas máquinas.
 
 Revisão geral da stack a pedido do usuário; decisão para o Explo: **manter
 músicas em Opus** e adaptar o Explo a esperar/localizar o `.opus` gerado pelo
-hook `flac2opus.sh`, sem mover o FLAC/MP3 original. O Explo ainda **não está
-implantado** — o que existe é código/patch validado e arquivos de deploy no
-repo.
+hook `flac2opus.sh`, sem mover o FLAC/MP3 original. Depois do pedido
+“continue e aplique no player”, o Explo foi **implantado na LXC `player`**
+(ver §15.4); a pendência de credenciais ficou restrita ao ListenBrainz e ao
+isolamento DN×Explo.
 
 ### 15.1 Código e patch (`music/explo/patches/opus-migration.patch`)
 
@@ -1187,13 +1196,14 @@ repo.
 
 ### 15.2 Arquivos de deploy no repo
 
-- `music/explo/docker-compose.yaml`: Podman rootless, `in_pod: false`,
-  `network_mode: host` (`:7288`), sem `keep-id`, `PUID=0`/`PGID=0` (root do
-  container rootless mapeia para `juca` no host, como no Downtify), estado
-  local `./state:/opt/explo/state:Z`, library
-  `${MUSIC_BASE_PATH}/library/explo:/data` e
-  `${MUSIC_BASE_PATH}/downloads:/slskd` (CIFS **sem** `:Z`), UI autenticada
-  por `EXPLO_UI_USERNAME`/`EXPLO_UI_PASSWORD`, `EXECUTE_ON_START=false`.
+- `music/explo/docker-compose.player.yaml` (**em uso**): Podman rootful na
+  LXC `player`, `in_pod: false`, `network_mode: host` (`:7288`),
+  `PUID=0`/`PGID=0`, `./state:/opt/explo/state:Z`, library
+  `/mnt/hd1/Music/library/explo:/data` e `/mnt/hd1/Music/downloads:/slskd`
+  (exFAT **sem** `:Z`), UI autenticada por
+  `EXPLO_UI_USERNAME`/`EXPLO_UI_PASSWORD`, `EXECUTE_ON_START=false`.
+- `music/explo/docker-compose.yaml` (referência): mesma ideia para Podman
+  rootless na LXC 230 com CIFS, não implantada.
 - Healthcheck Python em `GET /api/ui/setup-status` (público, devolve JSON;
   rotas de configuração seguem atrás de sessão).
 - `music/explo/.env.example` (Compose) e `explo.env.example` (runtime em
@@ -1201,41 +1211,100 @@ repo.
   **usuário de serviço admin dedicado** (ex.: `explo`), pois o Explo chama
   `startScan` e o Navidrome exige admin nesse endpoint; alternativa é usuário
   comum + `ADMIN_SYSTEM_USERNAME`/`ADMIN_SYSTEM_PASSWORD`.
-- `music/explo/build.sh`: clone raso no desktop no commit fixado, aplica o
-  patch e roda `podman build` da imagem `localhost/explo:1.2.0-opus`;
-  `--save` gera tar para `scp` + `podman load` na LXC 230. **Build no desktop,
-  não na LXC** (1 vCPU).
-- `music/explo/README.md`: runbook completo (pré-requisitos, deploy,
-  piloto `--download-mode=skip`, teste de uma faixa, diagnóstico/rollback).
+- `music/explo/build-player.sh` (novo): build ARM64 híbrido no desktop —
+  frontend `node:20-alpine` e binário Go `GOARCH=arm64` em containers x86,
+  imagem final `localhost/explo:1.2.0-opus-arm64` sobre
+  `ghcr.io/lumepart/explo:v1.2.0@sha256:59d16de0...` (manifest arm64) +
+  `COPY explo-arm64 /opt/explo/explo`; `--save` gera tar para `scp` +
+  `podman load` na player. Nada é compilado na TV Box. O `build.sh` antigo
+  gera a imagem x86 `localhost/explo:1.2.0-opus` para a LXC 230 (referência).
+- `music/explo/README.md`: runbook da player (build ARM64, deploy, estado
+  atual, piloto `--download-mode=skip`, pendências, diagnóstico/rollback).
 - `music/slskd/config/slskd.yml.example`: API keys separadas `droppedneedle`
-  e `explo` (placeholders), `role: readwrite`. O real na LXC 230 precisa
-  ganhar a chave `explo` com
-  `cidr: 127.0.0.1/32,::1/128,10.10.10.230/32,10.89.0.0/24`.
-- `caddy/Caddyfile`: bloco `explo.home.lan` → `10.10.10.230:7288` (TLS
-  interno + CrowdSec); **ainda não aplicado** no harden.
+  e `explo` (placeholders), `role: readwrite`. O real na LXC 230 **ganhou a
+  chave `explo`** (2026-12-25) com
+  `cidr: 127.0.0.1/32,::1/128,10.10.10.230/32,10.10.10.66/32,10.0.3.179/32,10.89.0.0/24`
+  e backups `.bak.pre-explo`/`.bak.pre-explo-cidr`.
+- `caddy/Caddyfile`: bloco `explo.home.lan` → `10.10.10.66:7288` (TLS
+  interno + CrowdSec), aplicado no harden e recarregado.
+- `music/navidrome/host/lxc-player-nat.service`: DNAT do host Transpeed
+  ganhou `:7288` → `10.0.3.179:7288` (+ `FORWARD`), aplicado e ativo; backup
+  `/etc/systemd/system/lxc-player-nat.service.bak.pre-explo` no host.
 - `.gitignore`: ignora `music/explo/.env`, `music/explo/state/.env` e
   `music/explo/state/*`, mantendo `.gitkeep`.
 
 ### 15.3 Estado e pendências de implantação
 
-- [ ] Construir a imagem no desktop (`./build.sh --save`), transferir e
-      `podman load` na LXC 230.
-- [ ] Criar credenciais reais **somente na LXC**: `.env` do Compose (UI),
-      `state/.env` (token ListenBrainz, usuário de serviço admin do
-      Navidrome, `SLSKD_API_KEY`) e chave `explo` no `slskd.yml` real;
-      recriar o `slskd` e validar a API sem imprimir segredos.
+- [x] Construir a imagem ARM64 no desktop (`./build-player.sh --save`),
+      transferir e `podman load` na LXC `player` (**implantado na player**,
+      não na LXC 230 — decisão do usuário “aplique no player”).
+- [x] Criar credenciais reais **somente na LXC player**: `/opt/explo/.env`
+      (UI), `/opt/explo/state/.env` (senha da conta admin de serviço
+      `explo` do Navidrome e `SLSKD_API_KEY`) e chave `explo` no
+      `slskd.yml` real da LXC 230; `slskd` reiniciado e API validada.
+- [ ] Preencher `LISTENBRAINZ_USER`/`LISTENBRAINZ_USER_TOKEN` (via UI em
+      `https://explo.home.lan` ou `state/.env`); token não encontrado, não
+      inventar. Enquanto vazio, `wizard_complete=false` e o Explo avisa
+      “Provide a ListenBrainz user token” nos logs.
 - [ ] Resolver o conflito DroppedNeedle × Explo na fila `downloads` antes de
       habilitar downloads (o Explo move o `.opus` para `library/explo`; o DN
       também pode tentar importar o mesmo arquivo). Não ligar
       `SLSKD_MIGRATE_DOWNLOADS=true` em produção antes de teste isolado.
-- [ ] Subir o container, validar healthcheck/UI/login, rodar primeiro
-      `weekly-exploration --download-mode=skip`, depois teste com uma única
-      faixa; só então aplicar o Caddy, incluir no autostart/cron e habilitar
-      agendamento.
-- [ ] Conferir `Navidrome` escaneando `library/explo` (bind ro da library já
-      inclui a subpasta) e o usuário de serviço admin criado na UI.
+- [x] Subir o container, validar healthcheck/UI/login; `--refresh-only`
+      validou o `startScan` com a conta admin de serviço.
+- [ ] Rodar `weekly-exploration --download-mode=skip`, depois teste com uma
+      única faixa; só então habilitar agendamento (`*_SCHEDULE`) na UI.
+- [x] Publicar: DNAT `:7288` no host Transpeed (`lxc-player-nat.service`) e
+      Caddy `https://explo.home.lan` → `10.10.10.66:7288` aplicados e
+      validados (HTTP 200).
+- [ ] Conferir `Navidrome` escaneando `library/explo` com faixas reais (a
+      pasta está vazia; o bind ro da library já inclui a subpasta).
 
-### 15.4 Riscos e pontos de atenção
+### 15.4 Implantação do Explo na LXC `player` (2026-12-25)
+
+Pedido do usuário: “continue e aplique no player”. Tudo abaixo foi validado
+em 2026-12-25; segredos só nas máquinas, nada impresso em logs/respostas.
+
+- **Imagem ARM64:** `localhost/explo:1.2.0-opus-arm64` (247 MB, `arch=arm64`),
+  montada no desktop por `music/explo/build-player.sh` sobre a runtime
+  oficial `ghcr.io/lumepart/explo:v1.2.0@sha256:59d16de0...`; binário
+  `/opt/explo/explo` com sha256
+  `b7cd37afbe1db42b4bf1023e44f1ab48726e549283637dde03c2b4268a5e3703`
+  (frontend buildado com `VITE_VERSION=v1.2.0-opus`, Go 1.25
+  `GOARCH=arm64`, CGO off). Transferida via `scp` do tar (237 MB) e
+  carregada com `podman load` na player; tar removido de `/tmp`.
+- **Runtime na player:** `/opt/explo/{docker-compose.yaml,.env,state/.env}`
+  (`700`/`600`), `/opt/explo/state/data/` (logs/cache), `library/explo`
+  criada em `/mnt/hd1/Music` (exFAT 0777, ainda vazia). Container `explo`
+  `Up (healthy)` com `network_mode: host`, `:7288`, `restart:
+  unless-stopped` e `podman-restart.service` enabled.
+- **Navidrome:** conta de serviço `explo` (`isAdmin=true`, id
+  `00BHZcRJPhr2lvhhCT4N03`) criada via API nativa do Navidrome; login
+  `/auth/login` 200 e Subsonic `getUser.view` `status=ok` + `adminRole=true`
+  validados; senha só em `/opt/explo/state/.env`. `--refresh-only` no
+  container retornou `library refresh triggered` (rc=0), confirmando o
+  `startScan` com a conta de serviço.
+- **slskd:** chave `explo` (64 hex) adicionada ao `slskd.yml` real com
+  backup; CIDR atualizado para incluir `10.10.10.66/32` e `10.0.3.179/32`
+  (origem real da player) e `slskd` reiniciado (`/health` 200, log “Logged
+  in to the Soulseek server as juca800”); chamada
+  `GET /api/v0/application` a partir da player retornou 200.
+- **Publicação:** unit do host `lxc-player-nat.service` atualizada com
+  DNAT/FORWARD `:7288` → `10.0.3.179:7288` (backup `.bak.pre-explo`,
+  `daemon-reload` + restart, `active`); `http://10.10.10.66:7288` responde
+  200. Caddy do harden recebeu `explo.home.lan` → `10.10.10.66:7288`
+  (backup `Caddyfile.bak.pre-explo`, validate OK, reload via `caddy reload`);
+  `https://explo.home.lan` 200 (DNS `explo.home.lan` → `10.10.10.27`).
+- **Validação da UI:** `GET /api/ui/setup-status` 200
+  `{"wizard_complete":false}`; `GET /api/ui/auth/status` 401 sem sessão;
+  `POST /api/ui/login` com o usuário `explo` 200 + `auth/status`
+  `{"auth_disabled":false,"authenticated":true}`; `/api/ui/config` expõe só
+  as chaves preenchidas (sem imprimir valores).
+- **Pendente:** token/usuário ListenBrainz (bloqueia o piloto), conflito
+  DN×Explo na fila `downloads` (bloqueia download real) e teste com faixa
+  única. Sem downloads executados nesta implantação.
+
+### 15.5 Riscos e pontos de atenção
 
 - **Competição na fila `downloads`** é o maior risco operacional; isolar
   fluxos (ex.: desabilitar importação automática do DN para a fila do Explo

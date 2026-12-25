@@ -104,10 +104,11 @@ revogação/atribuição independentes; elas não são versionadas e o
 - `droppedneedle`: usada pelo DroppedNeedle na LXC `player` (`10.10.10.66`),
   que acessa `http://10.10.10.230:5030`. `cidr`:
   `127.0.0.1/32,::1/128,10.10.10.66/32,10.89.0.0/24`.
-- `explo` (opcional, se implantar o Explo): usada pelo Explo em host net na
-  própria LXC 230; `cidr`:
-  `127.0.0.1/32,::1/128,10.10.10.230/32,10.89.0.0/24`. Nunca reutilize a
-  chave do DroppedNeedle.
+- `explo` (**ativa** desde 2026-12-25): usada pelo Explo na LXC `player`
+  (`10.10.10.66`/`10.0.3.179`), que chama `http://10.10.10.230:5030`;
+  `cidr`:
+  `127.0.0.1/32,::1/128,10.10.10.230/32,10.10.10.66/32,10.0.3.179/32,10.89.0.0/24`.
+  Nunca reutilize a chave do DroppedNeedle.
 
 Com o slskd no netns do Gluetun, chamadas à porta publicada `5030` chegam com
 origem na rede `10.89.0.0/24` (eth0 do Gluetun; o IP pode variar a cada
@@ -195,14 +196,14 @@ Ao atualizar uma instalação existente, confira:
 3. `.env` aponta `MUSIC_BASE_PATH=/mnt/transpeed1/Music`.
 4. O compose sobe com `SLSKD_CONFIG=/app/config/slskd.yml`; sem isso o
    `slskd` procuraria o YAML em outro caminho (por exemplo `/app/slskd.yml`).
-5. `slskd.yml` tem `web.authentication.api_keys.droppedneedle.key` (e
-   `...explo.key`, se o Explo estiver implantado) com chave real
-   (16–255 caracteres), `role: readwrite` e chaves **distintas** por cliente;
-   a chave do DN precisa bater com a cadastrada no DroppedNeedle (URL
-   `http://10.10.10.230:5030`) e a do Explo com `SLSKD_API_KEY` em
-   `music/explo/state/.env`. O `cidr` do DN precisa incluir
-   `10.10.10.66/32` e `10.89.0.0/24`; o do Explo, `10.10.10.230/32` e
-   `10.89.0.0/24` (origem vista pelo slskd através da porta publicada do
+5. `slskd.yml` tem `web.authentication.api_keys.droppedneedle.key` e
+   `...explo.key` com chave real (16–255 caracteres), `role: readwrite` e
+   chaves **distintas** por cliente; a chave do DN precisa bater com a
+   cadastrada no DroppedNeedle (URL `http://10.10.10.230:5030`) e a do Explo
+   com `SLSKD_API_KEY` em `/opt/explo/state/.env` na LXC `player`. O `cidr`
+   do DN precisa incluir `10.10.10.66/32` e `10.89.0.0/24`; o do Explo,
+   `127.0.0.1/32,::1/128,10.10.10.230/32,10.10.10.66/32,10.0.3.179/32,10.89.0.0/24`
+   (IPs diretos + origem vista pelo slskd através da porta publicada do
    Gluetun).
 
 Healthcheck manual/agendado (o Podman rootless sem systemd user não atualiza

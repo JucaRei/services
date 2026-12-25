@@ -1,0 +1,44 @@
+# Explo na LXC `player` (Transpeed, ARM64) — Podman rootful dentro da LXC.
+# Compose realmente implantado em /opt/explo/docker-compose.yaml.
+# Imagem ARM64 montada a partir dos binários cross-compilados no desktop
+# (frontend + Go) sobre a release v1.2.0 com o patch Opus.
+# Publicação: DNAT `:7288` no host Transpeed (music/navidrome/host/lxc-player-nat.service)
+# + Caddy `explo.home.lan`; a UI também responde em http://10.10.10.66:7288.
+x-podman:
+  in_pod: false
+
+services:
+  explo:
+    image: localhost/explo:1.2.0-opus-arm64
+    container_name: explo
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - PUID=0
+      - PGID=0
+      - WEB_UI=true
+      - WEB_ADDR=:7288
+      # Estado local no rootfs da LXC: config, cache, capas, logs e .env de runtime.
+      - WEB_DATA_PATH=/opt/explo/state/data/
+      - WEB_ENV_PATH=/opt/explo/state/.env
+      # Autenticação própria da UI (obrigatória; valores só no ./env da LXC).
+      - UI_USERNAME=${EXPLO_UI_USERNAME:?defina EXPLO_UI_USERNAME no .env}
+      - UI_PASSWORD=${EXPLO_UI_PASSWORD:?defina EXPLO_UI_PASSWORD no .env}
+      # Só executa pelo agendamento/manual da UI; não roda no boot do container.
+      - EXECUTE_ON_START=false
+    volumes:
+      # Diretório local (rootfs da LXC) para .env de runtime, cache e logs.
+      - ./state:/opt/explo/state:Z
+      # Biblioteca própria do Explo; o Navidrome lê /mnt/hd1/Music/library.
+      # Bind exFAT do host Transpeed: sem :Z.
+      - /mnt/hd1/Music/library/explo:/data
+      # Mesma pasta de downloads do slskd (o hook converte in-place para .opus
+      # e o Explo move o .opus daqui para /data). Bind exFAT: sem :Z.
+      - /mnt/hd1/Music/downloads:/slskd
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:7288/api/ui/setup-status', timeout=3)\""]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      retries: 3

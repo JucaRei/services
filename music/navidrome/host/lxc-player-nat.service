@@ -1,5 +1,5 @@
 [Unit]
-Description=DNAT 4533 para LXC player (Navidrome)
+Description=DNAT 4533/7288/8099/8688 para LXC player (Navidrome/Explo)
 After=lxc-net.service network.target
 Wants=lxc-net.service
 
@@ -12,7 +12,9 @@ ExecStart=/bin/sh -c "/usr/sbin/iptables -t nat -C PREROUTING -i end0 -p tcp --d
 ExecStart=/bin/sh -c "/usr/sbin/iptables -C FORWARD -i end0 -o lxcbr0 -p tcp --dport 8099 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -A FORWARD -i end0 -o lxcbr0 -p tcp --dport 8099 -j ACCEPT"
 ExecStart=/bin/sh -c "/usr/sbin/iptables -t nat -C PREROUTING -i end0 -p tcp --dport 8688 -j DNAT --to-destination 10.0.3.179:8688 2>/dev/null || /usr/sbin/iptables -t nat -A PREROUTING -i end0 -p tcp --dport 8688 -j DNAT --to-destination 10.0.3.179:8688"
 ExecStart=/bin/sh -c "/usr/sbin/iptables -C FORWARD -i end0 -o lxcbr0 -p tcp --dport 8688 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -A FORWARD -i end0 -o lxcbr0 -p tcp --dport 8688 -j ACCEPT"
-ExecStop=/bin/sh -c "/usr/sbin/iptables -t nat -D PREROUTING -i end0 -p tcp --dport 4533 -j DNAT --to-destination 10.0.3.179:4533 2>/dev/null; /usr/sbin/iptables -D FORWARD -i end0 -o lxcbr0 -p tcp --dport 4533 -j ACCEPT 2>/dev/null; true"
+ExecStart=/bin/sh -c "/usr/sbin/iptables -t nat -C PREROUTING -i end0 -p tcp --dport 7288 -j DNAT --to-destination 10.0.3.179:7288 2>/dev/null || /usr/sbin/iptables -t nat -A PREROUTING -i end0 -p tcp --dport 7288 -j DNAT --to-destination 10.0.3.179:7288"
+ExecStart=/bin/sh -c "/usr/sbin/iptables -C FORWARD -i end0 -o lxcbr0 -p tcp --dport 7288 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -A FORWARD -i end0 -o lxcbr0 -p tcp --dport 7288 -j ACCEPT"
+ExecStop=/bin/sh -c "/usr/sbin/iptables -t nat -D PREROUTING -i end0 -p tcp --dport 4533 -j DNAT --to-destination 10.0.3.179:4533 2>/dev/null; /usr/sbin/iptables -D FORWARD -i end0 -o lxcbr0 -p tcp --dport 4533 -j ACCEPT 2>/dev/null; /usr/sbin/iptables -t nat -D PREROUTING -i end0 -p tcp --dport 7288 -j DNAT --to-destination 10.0.3.179:7288 2>/dev/null; /usr/sbin/iptables -D FORWARD -i end0 -o lxcbr0 -p tcp --dport 7288 -j ACCEPT 2>/dev/null; true"
 
 [Install]
 WantedBy=multi-user.target
