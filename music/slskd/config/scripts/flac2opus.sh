@@ -8,7 +8,7 @@ SRC_ROOT="/app/downloads"
 # SOMENTE quando o ffprobe confirma codec_name == alac); .mp3 e .m4a AAC
 # ficam intactos (nada de transcodificação lossy→lossy). `OPUS_BITRATE`
 # permite ajustar o alvo (ex.: 192k) sem editar o script.
-BITRATE="${OPUS_BITRATE:-256k}"
+BITRATE="${OPUS_BITRATE:-192k}"
 
 # Extrai o diretório baixado do JSON enviado pelo slskd no evento
 # DownloadDirectoryComplete. Trate o conteúdo como dado não confiável.
