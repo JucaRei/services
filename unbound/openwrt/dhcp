@@ -4,8 +4,8 @@ config dnsmasq
         option localise_queries '1'
         # option rebind_protection '0'
         option rebind_protection '1'    # Ativar proteção contra rebind (segurança)
-        option local '/lan/'
-        option domain 'lan'
+        option local '/home.lan/'
+        option domain 'home.lan'
         option expandhosts '1'
         option authoritative '1'
         option noresolv '1'
@@ -14,7 +14,7 @@ config dnsmasq
         list notinterface 'wan6'        # Não escuta na interface de internet pública WAN6
         option strict_order '1'         # Consulta servidores na ordem estrita (primário antes do secundário)
         list server '10.10.10.25'
-        list server '10.10.10.26'
+        list server '10.10.10.29'
         list server '8.8.8.8'
         list server '1.1.1.1'
         list server '/cache.nixos.org/8.8.8.8'
@@ -34,8 +34,7 @@ config dhcp 'lan'
         list ra_flags 'managed-config'
         list ra_flags 'other-config'
         option dns_service '0'          # Não anuncia DNS via IPv6 RDNSS (obriga uso do Technitium IPv4)
-        list dhcp_option '6,10.10.10.25'
-        list dhcp_option '6,10.10.10.26'
+        list dhcp_option '6,10.10.10.25,10.10.10.29'
 
 config dhcp 'wan'
         option interface 'wan'

@@ -34,7 +34,7 @@ config interface 'lan'
 	option netmask '255.255.255.0'
 	option gateway '10.10.10.1'
 	list dns '10.10.10.25'
-	list dns '10.10.10.26'
+	list dns '10.10.10.29'
 	option delegate '0'
 
 # Bridge isolada para rede Guest (isolamento L2)
@@ -43,6 +43,7 @@ config device 'br_guest'
 	option type 'bridge'
 	option bridge_empty '1'
 	list ports 'vx_guest'
+	option igmp_snooping '1'
 
 config interface 'guest'
 	option device 'br-guest'

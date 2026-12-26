@@ -158,14 +158,16 @@ config rule
 	option proto 'tcp udp'
 	option dest_port '53'
 	option target 'ACCEPT'
-	option enabled '1'              # Reativado: garante acesso da LAN ao DNS secundário
+	option enabled '0'              # Desativado: dns02 parado (redundância via dns03 10.10.10.29)
 
 config ipset
 	option name 'dns_servers'
 	option match 'src_ip'
 	list entry '10.10.10.25'
 	list entry '10.10.10.26'
+	list entry '10.10.10.29'
 	list entry '10.10.10.53'
+	list entry '10.10.10.54'
 
 config rule
 	option name 'Allow-DNS-Servers-Outbound'

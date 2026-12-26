@@ -108,15 +108,15 @@ dns01.home.lan {
     tls internal
 }
 
-dns02.home.lan {
-    import crowdsec_protect
-    reverse_proxy https://10.10.10.26:53443 {
-        transport http {
-            tls_insecure_skip_verify
-        }
-    }
-    tls internal
-}
+# dns02.home.lan {
+#     import crowdsec_protect
+#     reverse_proxy https://10.10.10.26:53443 {
+#         transport http {
+#             tls_insecure_skip_verify
+#         }
+#     }
+#     tls internal
+# }
 
 sharecenter.home.lan {
     import crowdsec_protect

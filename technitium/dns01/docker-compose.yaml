@@ -144,8 +144,9 @@ services:
       # - logs:/var/log/technitium/dns # Persistência dos logs
 
     extra_hosts:
-      # Resolve o segundo node do cluster sem depender do DNS
-      - "dns02.cloud.local:10.10.10.26"
+      # Resolve o segundo node do cluster (dns03 no Proxmox) sem depender do DNS
+      # - "dns02.cloud.local:10.10.10.26"
+      - "dns03.cloud.local:10.10.10.29"
 
     healthcheck:
       # Testa resolução real do DNS interno

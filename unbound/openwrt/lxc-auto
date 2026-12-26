@@ -15,10 +15,10 @@ config container
 	option autostart '1'
 	option timeout '5'
 
-# 3º INICIA O TECHNITIUM SECUNDÁRIO (dns02):
+# 3º TECHNITIUM SECUNDÁRIO (dns02) — desativado (redundância via dns03 no Proxmox):
 config container
 	option name 'dns02'
-	option autostart '1'
+	option autostart '0'
 	option timeout '5'
 
 # 4º INICIA O HARDEN / CADDY (Borda, Syslog, CrowdSec e Proxy Web):

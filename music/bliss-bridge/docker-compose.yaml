@@ -6,6 +6,7 @@ services:
   bliss-bridge:
     image: localhost/bliss-bridge:latest
     container_name: bliss-bridge
+    user: "1000:1000"
     restart: unless-stopped
     network_mode: host
     environment:
