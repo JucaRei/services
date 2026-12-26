@@ -1,0 +1,10 @@
+[Unit]
+Description=Exporta favoritas aprovadas de library/explo para a biblioteca padrão
+After=local-fs.target
+RequiresMountsFor=/mnt/hd1/Music
+
+[Service]
+Type=oneshot
+ExecStart=/opt/explo/export-to-library.sh --all --starred-only --min-age-days 7
+Nice=10
+IOSchedulingClass=idle

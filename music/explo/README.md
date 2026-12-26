@@ -27,17 +27,32 @@ publicada por DNAT no host (`:7288`) e TLS interno do Caddy em
 >   `lxc-player-nat.service`).
 > - ListenBrainz configurado em 2026-12-25 (`LISTENBRAINZ_USER=krazer` e token
 >   validado na API, `validate-token` 200; `wizard_complete=true`), mas a
->   conta ainda não tem histórico/recomendações no ListenBrainz: `createdfor`
->   veio `playlist_count=0` e recomendações/top recordings responderam `204`.
->   O piloto `weekly-exploration` só terá playlist depois que o LB gerar uma
->   (ou usar playlist importada/`LISTENBRAINZ_DISCOVERY=api`).
-> - **Pendências:** o conflito **DroppedNeedle × Explo** na mesma fila
->   `downloads` continua em aberto: **não habilitar downloads reais** antes de
->   isolar/validar uma única faixa. Scrobbles/histórico do `krazer` no
->   ListenBrainz precisam existir para o fluxo padrão.
+>   conta ainda tem pouco histórico no ListenBrainz: `listen-count=20`,
+>   `createdfor` veio `playlist_count=0` e recomendações/top recordings
+>   responderam `204`. O piloto `weekly-exploration` só terá playlist depois
+>   que o LB gerar uma (ou usar playlist importada/`LISTENBRAINZ_DISCOVERY=api`).
+>   O **Navidrome** já foi ligado ao ListenBrainz para o usuário `juca`
+>   (`PUT /api/listenbrainz/link` com o token do `krazer` → `status=true`), então
+>   os próximos scrobbles do Navidrome alimentam o `krazer` automaticamente;
+>   para destravar Weekly Exploration/Jams sem esperar semanas, importe o
+>   histórico antigo em `https://listenbrainz.org/settings/import/` (Spotify/Last.fm).
+> - **Isolamento e exportação (2026-12-26):** `run-playlist.sh` (janela
+>   exclusiva pausa o DroppedNeedle) implantado e validado; `export-to-library.sh`
+>   implantado/testado (`--dry-run`, `--starred-only`, move real e rollback de
+>   uma faixa real em `library/explo` → `library/<Artist>/<Album>/`); timer
+>   systemd criado **desabilitado** até aprovação do piloto. Ainda **não** há
+>   download real de playlist do Explo nem agendamento habilitado.
+> - **Pendências:** histórico/playlist gerada no ListenBrainz (bloqueia
+>   `weekly-exploration` no modo `playlist`), rodar `weekly-exploration
+>   --download-mode=skip` e depois uma única faixa via `run-playlist.sh` antes
+>   de habilitar agenda. O conflito DN×Explo na fila `downloads` está
+>   endereçado pelo wrapper de janela exclusiva (ver seção abaixo), mas
+>   downloads disparados pela UI fora do wrapper ainda devem ser evitados até
+>   o piloto.
 
-O `slskd` continua com o hook global que converte `.flac/.mp3/.m4a/.wav/.ape/.wv`
-para **Opus 128k VBR** e remove o original. O Explo foi adaptado para localizar
+O `slskd` continua com o hook global que converte **apenas lossless**
+(`.flac/.wav/.ape/.wv` e `.m4a` ALAC) para **Opus 256k VBR** (SoX 48 kHz) e
+remove o original; `.mp3`/`.m4a` AAC ficam intactos. O Explo foi adaptado para localizar
 e mover esse `.opus` em vez de tentar mover o nome/extensão original anunciado
 pelo Soulseek.
 
@@ -125,6 +140,9 @@ podman run --rm --network host -v /caminho/explo-src:/src -w /src \
 | `build-player.sh` | Build híbrido no desktop para ARM64: frontend (node) + binário Go `GOARCH=arm64` em containers x86, imagem final `localhost/explo:1.2.0-opus-arm64` sobre a runtime oficial arm64 pinada por digest; `--save` gera tar. |
 | `build.sh` | Build x86 antigo (`localhost/explo:1.2.0-opus`) para a LXC 230; referência. |
 | `patches/opus-migration.patch` | Patch contra o Explo `v1.2.0` (resolução `.opus`, espera/timeout, cleanup seguro, testes). |
+| `scripts/run-playlist.sh` | Wrapper de **janela exclusiva**: lock, pré-checagem (fila slskd vazia + DN sem task `downloading`/`processing`), pausa o container `droppedneedle`, roda o Explo CLI (`--playlist`/`--download-mode`) e sempre despausa no fim. |
+| `scripts/export-to-library.sh` | Exporta faixas de `library/explo` para `library/<Artist>/<Album>/` por rename atômico; modos `--dry-run`, `--all`, `--track`, `--artist`, `--starred-only`, `--min-age-days`, `--no-scan`; trata duplicados (idêntico remove origem; diferente = conflito sem sobrescrever), limpa dirs vazios e dispara `startScan` do Navidrome + `SIGHUP` no `bliss-bridge`. |
+| `systemd/explo-export.service` + `.timer` | Timer diário opcional (`--all --starred-only --min-age-days 7`); instalado na player **desabilitado/inativo** até aprovação do piloto. |
 | `state/` | Runtime local (`.env`, `data/`, cache, logs). Conteúdo ignorado pelo git; só `.gitkeep` versionado. |
 
 ## Como foi construída a imagem ARM64 (`build-player.sh`)
@@ -194,6 +212,78 @@ cd /opt/explo && podman-compose -f docker-compose.yaml up -d
   `https://explo.home.lan` 200. Token ListenBrainz validado na API
   (`valid=true`, `user_name=krazer`).
 
+## Isolamento DN×Explo e exportação para as pastas padrão (2026-12-26)
+
+### Isolamento da fila `downloads`
+
+O DroppedNeedle (worker de landing) e o Explo (monitor do slskd) leem a mesma
+pasta `/mnt/hd1/Music/downloads`; o Explo só move arquivos das suas próprias
+tracks (casando usuário+nome remoto) e o DN só localiza arquivos das tasks
+dele, mas ambos podem agir na mesma janela. Isolamento adotado (compatível
+com o slskd 0.26.2 atual, que não tem subpasta por cliente): **janela
+exclusiva via wrapper** `/opt/explo/run-playlist.sh` (script versionado em
+`scripts/run-playlist.sh`):
+
+1. `flock` exclusivo em `/run/lock/explo-slskd.lock`.
+2. Pré-checagem: aborta se houver transferência não terminal no slskd
+   (`/api/v0/transfers/downloads`) ou task do DN em `downloading`/`processing`
+   (tasks `queued` antigas ficam congeladas com o pause e não bloqueiam).
+3. Para `--download-mode normal|force`: `podman pause droppedneedle` antes de
+   invocar o Explo; `trap` sempre executa `podman unpause droppedneedle`
+   (inclusive em erro/sinal). `--download-mode skip` não pausa.
+4. Executa `podman exec -e WEB_UI=false explo /opt/explo/explo --config
+   /opt/explo/state/.env --playlist <nome> --download-mode <modo>
+   --replace-playlist=false`.
+
+Teste controlado: com playlist inválida o wrapper fez pré-checagem OK, pausou
+o DN, o Explo saiu com erro de validação (sem baixar nada) e o DN foi
+despausado (`running=true paused=false`). **Não** dispare downloads reais do
+Explo pela UI/agendador fora desse wrapper até aprovar o piloto; não há
+schedule configurado no container (apenas o cron de yt-dlp).
+
+### Exportação `library/explo` → `library/<Artist>/<Album>/`
+
+Opção escolhida: **movimento direto atômico** (mesmo filesystem exFAT),
+preservando `Artist/Album/File.opus` e as tags gravadas pelo Explo, em vez de
+passar por `/opt/droppedneedle/imports/` (evita o DN mexer/re-taguear e não
+depende de fila). Script `/opt/explo/export-to-library.sh`:
+
+```sh
+# simular tudo / só favoritas / filtros
+/opt/explo/export-to-library.sh --all --dry-run
+/opt/explo/export-to-library.sh --all --starred-only --dry-run
+/opt/explo/export-to-library.sh --artist "Takida" --dry-run
+/opt/explo/export-to-library.sh --track "Bring Me" --dry-run
+
+# exportar de verdade (só o que estiver com estrela no usuário juca do Navidrome)
+/opt/explo/export-to-library.sh --all --starred-only
+```
+
+- **Duplicatas:** destino inexistente → `rename` atômico (fallback cópia
+  oculta + `os.replace`); destino idêntico (tamanho+sha256) → remove origem;
+  destino diferente → `CONFLITO`, mantém origem, não sobrescreve e retorna
+  código 2.
+- Remove diretórios vazios dentro de `library/explo` (mantém a raiz `explo`).
+- Após mover algo, dispara `startScan` no Navidrome (credenciais admin de
+  serviço lidas de `/opt/explo/state/.env`, sem imprimir) e
+  `podman kill -s HUP bliss-bridge` para análise imediata.
+- `--starred-only` lê somente `SELECT` no `/opt/navidrome/data/navidrome.db`
+  (`annotation.starred=1` do usuário `juca`, `item_type=media_file`); default
+  do timer é `--all --starred-only --min-age-days 7`, ou seja, **só promove
+  favoritas aprovadas**.
+- Teste real controlado (2026-12-26): faixa `Evanescence – Bring Me to Life`
+  foi movida temporariamente para `library/explo/Evanescence/Fallen (2003)/`,
+  `--all --dry-run` e `--track` listaram o MOVE; sem estrela
+  `--starred-only` retornou 0; após `star.view` (Navidrome) o filtro passou a
+  listar 1; a exportação real moveu de volta para
+  `library/Evanescence/Fallen (2003)/`, limpou `library/explo` (vazio),
+  disparou rescan + HUP, o arquivo reapareceu no caminho padrão e o `bliss`
+  voltou a 83 faixas analisadas; a estrela de teste foi removida depois.
+- **Timer:** `/etc/systemd/system/explo-export.{service,timer}` instalado e
+  `daemon-reload` feito, porém **disabled/inactive** (não habilitar sem
+  aprovação do piloto). Habilitar depois: `systemctl enable --now
+  explo-export.timer` (roda diariamente 04:30, `Persistent=true`).
+
 ## Pendências antes de habilitar downloads
 
 1. **Histórico no ListenBrainz (bloqueia o piloto `weekly-exploration`):**
@@ -204,12 +294,10 @@ cd /opt/explo && podman-compose -f docker-compose.yaml up -d
    `LISTENBRAINZ_DISCOVERY=api` depois de haver recomendações) antes de rodar
    o piloto; até lá, `weekly-exploration` deve falhar por falta de playlist
    gerada pelo LB.
-2. **Conflito com o DroppedNeedle:** o DroppedNeedle na `player` também lê
-   `downloads` do `slskd` e pode importar automaticamente. O Explo move o
-   `.opus` de `/slskd` para `/data` (`library/explo`). Antes de habilitar
-   downloads reais, confirmar que os dois não consomem/movem o mesmo `.opus`
-   ao mesmo tempo (desabilitar a importação automática do DN para a fila do
-   Explo ou usar outra instância/pasta) e validar com uma única faixa.
+2. **Conflito com o DroppedNeedle:** mitigado pelo wrapper
+   `/opt/explo/run-playlist.sh` (pausa o DN durante a janela exclusiva; ver
+   seção acima). Ainda falta validar com download real de uma única faixa
+   pelo Explo usando o wrapper; não disparar downloads pela UI fora dele.
 3. **Piloto sem download:** pela UI, rodar `weekly-exploration` com
    `download-mode=skip`; confirmar que o Explo consulta o Navidrome, cria a
    playlist e só usa faixas já existentes. Alternativa sem segredos na tela:

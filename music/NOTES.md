@@ -3,14 +3,19 @@
 > Documento de handoff. Relata **o que foi feito, o estado atual verificado,
 > como reproduzir/continuar** e traz **prompts prontos para copiar** para outra
 > sessão, outro agente e outro harness (desktop, web, CLI).
-> Última verificação: **2026-12-25** (revisão geral da stack, patch Opus do
-> Explo e **implantação do Explo na LXC `player`**; ver §15). Host + LXC
-> `10.10.10.230` + player `10.10.10.66` + OCI. O Explo está **no ar e
-> saudável na player** (UI/HTTPS, Navidrome via conta admin de serviço,
-> API key própria no slskd); ListenBrainz configurado (`krazer`, token válido,
-> `wizard_complete=true`), porém a conta ainda não tem histórico/recomendações
-> (`createdfor` sem playlists; recomendações/top `204`). Falta resolver o
-> conflito DN×Explo na fila `downloads` antes de qualquer download real.
+> Última verificação: **2026-12-26** (Fases 1–6: hook Opus 256k VBR
+> lossless-only; CT 230 com gateway direto WAN TIM e Downtify/YouTube
+> desbloqueado; ListenBrainz ligado no Navidrome `juca`; isolamento
+> DN×Explo + exportação `library/explo`; migração Podman `vfs` →
+> overlay+fuse-overlayfs; E2E FLAC→Opus→bliss e exportação testados).
+> Host + LXC `10.10.10.230` + player `10.10.10.66` + OCI. Estado: `slskd`,
+> `gluetun` e `downtify` healthy na 230 (storage overlay/fuse, `/` ~5%);
+> DN/Navidrome/bliss/Explo healthy na player; `slskd` sai só pela OCI
+> (`155.181.176.184`), `downtify` pela WAN TIM (`177.139.99.155`).
+> ListenBrainz `krazer` linkado no Navidrome (20 scrobbles, `createdfor`
+> ainda 0 playlists; importar histórico em `/settings/import/`). Exportação
+> do Explo pronta e testada; timer instalado **desabilitado**; downloads
+> reais do Explo seguem sem agenda/piloto. Ver §16.
 > Para o passo a passo operacional de cada serviço, ver
 > [`slskd/README.md`](slskd/README.md),
 > [`droppedneedle/README.md`](droppedneedle/README.md),
@@ -38,8 +43,8 @@ Soulseek ──► Gluetun (tun0 10.66.66.7, kill switch) ──► slskd (LXC 1
                 ▲ túnel WireGuard aninhado, peer .7 na wg0 da OCI
                 │  baixa em /app/downloads (= /mnt/transpeed1/Music/downloads)
                 │  hook DownloadDirectoryComplete: flac2opus.sh
-                ▼  converte NO MESMO diretório (.flac/.mp3/.m4a/.wav/.ape/.wv)
-                   → .opus 128k VBR (valida, mv atômico)
+                ▼  converte NO MESMO diretório só lossless (.flac/.wav/.ape/.wv/.m4a-ALAC)
+                   → .opus 256k VBR SoX 48k (valida, mv atômico); MP3/AAC intactos
             ┌───┴─────────────────────────────────────────────┐
             ▼                                                 ▼
   DroppedNeedle (LXC player 10.10.10.66)          Explo (LXC player 10.10.10.66, :7288)
@@ -53,12 +58,14 @@ Soulseek ──► Gluetun (tun0 10.66.66.7, kill switch) ──► slskd (LXC 1
   /app/share-temp compartilhado pelo slskd (uploads) — 112 .opus convertidos
 
 Downtify (LXC 10.10.10.230, :8000) ──► /downloads = /mnt/transpeed1/Music/library
-   SoundCloud validado; YouTube/YT Music bloqueado no IP da OCI sem cookies
+   SoundCloud + YouTube Music validados (CT 230 gateway 10.10.10.1/WAN TIM;
+   cookies opcionais); streaming sem download via /api/stream/file (cache local)
 ```
 
 > **Atenção:** DroppedNeedle e Explo leem a mesma pasta `downloads` do
-> `slskd`. Não habilitar downloads dos dois ao mesmo tempo sobre a mesma fila;
-> ver [`explo/README.md`](explo/README.md) (conflito/isolar antes do piloto).
+> `slskd`. O isolamento atual é o wrapper `explo/scripts/run-playlist.sh`
+> (pausa o container `droppedneedle` durante a janela exclusiva do Explo e
+> sempre despausa); ver [`explo/README.md`](explo/README.md) e §16.4.
 
 - `slskd` imagem Alpine própria `localhost/slskd-ffmpeg:latest` (binário
   `linux-musl` oficial + `ffmpeg`/`ffprobe`/`jq`), **Gluetun ativo**:
@@ -94,10 +101,13 @@ Downtify (LXC 10.10.10.230, :8000) ──► /downloads = /mnt/transpeed1/Music/
   cross-compilado). Publicada por DNAT `:7288` no host Transpeed e
   `https://explo.home.lan` no Caddy. A variante x86 (`docker-compose.yaml` /
   `build.sh`, LXC 230) é só referência. Ver §15.
-- Política DN vigente (na época do deploy): `quality_min=mp3_320`,
-  `quality_max=lossless`, `quality_cutoff=lossless`,
-  `upgrade_allowed=false`, `max_concurrent_downloads=3`, receita
-  `[{flac,hi_res},{mp3,320_plus,min 320}]`. **Não conferir sem revalidar via API.**
+- Política DN verificada via API em 2026-12-26:
+  `quality_min=mp3_256`, `quality_max=lossless`,
+  `quality_cutoff=lossless`, `upgrade_allowed=false`,
+  `max_concurrent_downloads=3`, receita
+  `[{flac,hi_res},{mp3,320_plus,min 320},{mp3,custom,256–319}]`
+  (`quality_recipe_status=valid`). Opus >=112 kbps é mapeado para
+  `mp3_320` pelo patch e é aceito (192k e 256k). Ver §16.1.
 
 ## 3. O que foi feito (linha do tempo)
 
@@ -223,7 +233,7 @@ preservados" sem reconferir.
 
 | Caminho | O que é |
 | --- | --- |
-| `music/slskd/config/scripts/flac2opus.sh` | Hook FLAC→Opus (o coração do fluxo). |
+| `music/slskd/config/scripts/flac2opus.sh` | Hook lossless→Opus **256k VBR** SoX 48 kHz (o coração do fluxo); MP3/AAC intactos. |
 | `music/slskd/config/slskd.yml.example` | Modelo versionado; o real vive **só na LXC** (segredos). |
 | `music/slskd/Containerfile` | Imagem do `slskd` (musl oficial + ffmpeg/jq). |
 | `music/droppedneedle/patches/opus-import.patch` | Patch DN (1132 linhas, 6 arquivos — ver §3.2). |
@@ -231,8 +241,9 @@ preservados" sem reconferir.
 | `music/droppedneedle/build.sh` | Build **na LXC** (fallback; lento/frágil — ver §5). |
 | `music/droppedneedle/docker-compose.player.yaml` | **Atual**: DN rootful na LXC `player` (host net, `/mnt/hd1/Music:/data`, imagem `localhost/droppedneedle:3.5.0-opus-arm64`). O `docker-compose.yaml` da pasta é legado rootless da LXC 230. |
 | `music/navidrome/docker-compose.player.yaml` + `README.md` | **Atual**: Navidrome rootful na **LXC Alma do Transpeed** (`10.10.10.66`, `:4533`), lê `/mnt/hd1/Music/library` ro. O `docker-compose.yaml` é variante rootless alternativa. |
-| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose da **LXC `player`** (`docker-compose.player.yaml`), exemplos de env, `patches/opus-migration.patch`, `build-player.sh` (ARM64 híbrido) e `build.sh` x86 de referência. **Implantado na player** em 2026-12-25, saudável; ListenBrainz `krazer` configurado (conta ainda sem histórico/playlists); falta isolar DN×Explo (§15). |
-| `music/downtify/` + `README.md` | Downtify 3.16.1 na LXC 230 (`:8000`, `https://downtify.home.lan`), grava direto em `library`. |
+| `music/explo/` + `README.md` | Explo `v1.2.0` adaptado ao fluxo Opus: compose da **LXC `player`**, exemplos de env, patch, build ARM64. Inclui `scripts/run-playlist.sh` (janela exclusiva pausa DN), `scripts/export-to-library.sh` (exporta aprovadas/favoritas) e `systemd/explo-export.{service,timer}` (instalado desabilitado). Ver §16.4. |
+| `music/downtify/` + `README.md` | Downtify 3.16.1 na LXC 230 (`:8000`, `https://downtify.home.lan`), grava direto em `library`; streaming `/api/stream/file` e cookies via UI. |
+| `music/bliss-bridge/` | Analyzer/server/plugin Navidrome; após import/export disparar rescan + `podman kill -s HUP bliss-bridge`. |
 | `music/NOTES.md` | Este documento. |
 
 ## 5. Como construir a imagem do DroppedNeedle (caminho recomendado)
@@ -969,8 +980,10 @@ evidencia + novo prompt, e faca commit/push.
 
 ## 11. Registro de decisões (resumo)
 
-- Opus **128k VBR in-place** (`libopus`, `compression_level 10`); `.opus`
-  fica em `downloads`; **sem** `.m4a` posterior, **sem** `RecipeFormat::Opus`.
+- Opus **256k VBR in-place** (desde 2026-12-26; `libopus` + SoX 48 kHz,
+  `compression_level 10`) **apenas para lossless** (`.flac/.wav/.ape/.wv` e
+  `.m4a` ALAC); `.mp3`/`.m4a` AAC ficam intactos. `.opus` fica em
+  `downloads`; **sem** `.m4a` posterior, **sem** `RecipeFormat::Opus`.
 - Temporários **ocultos** + rename pré-conversão p/ eliminar corrida
   hook×landing; `size: None` p/ convertidos em todo o caminho de import.
 - Build DN **no host** + `save/load` (LXC de 1 vCPU não concluiu o slim).
@@ -1336,3 +1349,235 @@ em 2026-12-25; segredos só nas máquinas, nada impresso em logs/respostas.
 - **Patch e upstream:** se atualizar o Explo além da `v1.2.0`, regenerar o
   patch a partir de `music/explo/patches/opus-migration.patch` e rodar os
   testes Go novamente.
+
+---
+
+## 16. Evolução "Spotify-like" — execução das Fases 1–6 (2026-12-26)
+
+Sessão executada em ordem com validações reais; segredos nunca foram
+impressos em logs/respostas (apenas checagens de presença/status). Backups
+`.bak.pre-*` criados nas máquinas antes das mudanças.
+
+### 16.1 Fase 1 — Hook FLAC → Opus 256k VBR (lossless-only)
+
+- `music/slskd/config/scripts/flac2opus.sh` atualizado no repo e na LXC 230
+  (backup `flac2opus.sh.bak.pre-opus256`; md5 novo
+  `4aa50a8d757bb80a0b085872123aa461`).
+  - `BITRATE="${OPUS_BITRATE:-256k}"` (concordado com o usuário; 256k VBR).
+  - `is_lossless_source`: converte `.flac`, `.wav`, `.ape`, `.wv` e `.m4a`
+    **somente** se `ffprobe` retornar `codec_name=alac`; `.mp3` e `.m4a` AAC
+    ficam intactos (nada de transcodificação lossy→lossy).
+  - FFmpeg com reamostragem SoX de alta precisão:
+    `-af "aresample=48000:resampler=soxr:precision=28"`, `libopus`,
+    `-b:a "$BITRATE" -vbr on -compression_level 10 -application audio
+    -map_metadata 0`; mantém `sanitize_metadata`, temporário oculto, `mv`
+    atômico, validação `ffprobe` e rollback em erro.
+- Container `slskd` tem FFmpeg 9.1 com `--enable-libopus` e
+  `--enable-libsoxr` (confirmado em `ffmpeg -buildconf`).
+- Teste real em `/app/downloads/opus256-test-*` (limpo ao fim):
+  - FLAC e M4A ALAC → `.opus` codec=opus, 48000 Hz, ~272 kbps VBR;
+  - MP3 320 e M4A AAC permaneceram byte-a-byte intactos (SHA-256 igual);
+  - nenhum resíduo em `downloads` após o teste.
+- Política DN via API (`/api/v3/settings/download-clients/policy`):
+  `quality_min=mp3_256`, `quality_max=lossless`, `quality_cutoff=lossless`,
+  `upgrade_allowed=false`, `quality_recipe=[flac hi_res, mp3 320_plus >=320,
+  mp3 custom 256–319]`, `quality_recipe_status=valid`. É a preferência máxima
+  por FLAC/lossless; Opus >=112 kbps mapeia para `mp3_320` (patch) e é aceito
+  (192k e 256k).
+- ⚠️ **Caveat registrado:** o patch `opus-import.patch` ainda lista
+  `.mp3`/`.m4a` em `CONVERTED_SOURCE_EXTENSIONS` (espera `.opus` do hook
+  antigo). Com o hook agora preservando lossy, o fallback MP3/AAC do DN
+  precisará aceitar o arquivo original quando não houver `.opus` (ajuste de
+  patch + rebuild ARM64 em sessão futura); FLAC/lossless está 100% validado.
+
+### 16.2 Fase 2 — Downtify/YouTube Music pela WAN residencial (CT 230)
+
+- Alterado `/etc/network/interfaces` do CT 230: `gateway 10.10.10.23` →
+  `gateway 10.10.10.1` (backup `/etc/network/interfaces.bak.pre-wan`),
+  aplicado em runtime com `ip route replace default via 10.10.10.1 dev eth0
+  metric 1 onlink` (sem reiniciar interface/VPN; SSH LAN permaneceu).
+- Validação de segurança:
+  - `podman exec slskd wget -qO- https://ifconfig.me` → `155.181.176.184`
+    (OCI, dentro do túnel Gluetun/kill switch);
+  - `podman exec downtify python ... ifconfig.me` → `177.139.99.155`
+    (WAN residencial TIM);
+  - `gluetun`/`slskd`/`downtify` healthy; Gluetun continua com `tun0`
+    (peer `10.66.66.7/32`) e `/tmp/gluetun/ip = 155.181.176.184`.
+- Downtify 3.16.1 inspecionado sem expor segredos:
+  - providers `["soundcloud","youtube-music"]`, `format=mp3/320`, accepts
+    library_only=false;
+  - **stream-only/ouvir sem gravar:** `/api/stream` (URL direta temporária) e
+    `/api/stream/file?video_id=` (cache em `/data/stream_cache`, LRU 256 MB,
+    fora da library); **Saved Links** (`/api/library/saved-links`) sem baixar;
+  - teste real YouTube Music: busca retornou 20 resultados; `stream/file`
+    respondeu `206 audio/mp4` (Range 1 MiB), cache local ~3,3 MB e **zero**
+    arquivos novos na library — YouTube/YT Music agora funciona pela WAN TIM
+    sem cookies;
+  - cookies: `configured=false`, `locked=false`. Passo exato para quando
+    precisar: UI `https://downtify.home.lan` → **Settings → YouTube cookies**
+    → enviar `cookies.txt` Netscape e salvar (fica em `/data`, ignorado pelo
+    git; API equivalente `POST /api/cookies`; nunca colocar no repo).
+- `README` do downtify atualizado com estado, stream/saved links e cookies.
+
+### 16.3 Fase 3 — Descoberta (ListenBrainz + bliss + DroppedNeedle)
+
+- **Navidrome:** durante a sessão o container estava `unhealthy` sem processo
+  vivo (estado Podman inconsistente após recriação anterior via
+  `lxc-attach`); recuperado com `systemd-run --no-block
+  --property=KillMode=none --working-directory=/opt/navidrome` + recreate do
+  compose. Voltou `healthy`; plugin `bliss 0.1.3 ENABLED=true`.
+- **ListenBrainz no Navidrome:** `user_props` estava vazio e não havia
+  `ND_LISTENBRAINZ_*`. Configurado o usuário principal `juca` via API nativa
+  `PUT /api/listenbrainz/link` com o token já validado do `krazer` (lido de
+  `/opt/explo/state/.env` no servidor, nunca impresso) → `{"status":true}`;
+  `GET` confirma `status=true`; DB ganhou `user_props` key
+  `ListenBrainzSessionKey`; `GET /api/listenbrainz/link` → `{"status":true}`.
+- Estado atual do ListenBrainz (`krazer`): `listen-count=20`,
+  `playlists/createdfor` `playlist_count=0` (recomendações/top ainda 204).
+  **Orientação:** importar histórico antigo (Spotify/Last.fm) em
+  `https://listenbrainz.org/settings/import/` para destravar Weekly
+  Exploration/Weekly Jams sem esperar semanas; os scrobbles do Navidrome
+  agora alimentam o `krazer` automaticamente.
+- **bliss-bridge:** `/health` `0.4.1`; na checagem inicial 82 faixas
+  analisadas vs 83 linhas em `media_file` — a diferença era 1 linha
+  `missing=1` do teste antigo `Kevin MacLeod – Hustle` (arquivo já removido
+  do disco em teste do Downtify); 82 faixas reais = 82 analisadas
+  (`unmatched_bliss=0`). Plugin respondeu `getOpenSubsonicExtensions`
+  (inclui `sonicSimilarity`), `getSimilarSongs2` por faixa e por álbum.
+  Após o E2E da Fase 6 e nova faixa, `bliss` foi para **83 faixas/11
+  artistas/13 álbuns**, `unmatched_bliss=0`; Instant Mix via Subsonic
+  retornou `Maximize`, `From Hell With Love`, `No Easy Way Out`.
+- **DroppedNeedle descoberta/preview:** `listenbrainz reads_enabled=true`,
+  `lastfm enabled=false`, `personalization=allow`, `discover` populado
+  (ex.: Radio: Takida); `GET /api/v3/discover/track-preview` para
+  Within Temptation – Sinéad retornou `preview_url`, `duration_s=30`,
+  `provider=itunes` (200). Previews de 30 s ativos antes de pedir FLAC.
+- **After new imports/exports:** disparar `startScan` Navidrome e
+  `podman kill -s HUP bliss-bridge` (implementado no export script da Fase 4).
+
+### 16.4 Fase 4 — Isolamento DN×Explo + exportação do Explo
+
+- Criados no repo:
+  - `music/explo/scripts/run-playlist.sh` (implantado em
+    `/opt/explo/run-playlist.sh`): `flock` exclusivo, pré-checagem de
+    transferências ativas no slskd e tasks DN `downloading`/`processing`
+    (task `queued` antiga fica congelada e não bloqueia), `podman pause
+    droppedneedle` para `download-mode normal|force`, executa o Explo CLI
+    dentro do container (`WEB_UI=false`, `--replace-playlist=false`) e
+    `podman unpause droppedneedle` sempre via `trap`. `skip` não pausa.
+    Teste controlado: pré-checagem OK → pausou DN → playlist inválida saiu
+    com erro de validação (sem download) → DN despausado
+    (`running=true paused=false`).
+  - `music/explo/scripts/export-to-library.sh` (implantado em
+    `/opt/explo/export-to-library.sh`): exporta `library/explo/<rel>` →
+    `library/<rel>` via rename atômico no mesmo exFAT (fallback cópia
+    temporária + replace), sem sobrescrever: idêntico (sha256) remove
+    origem; diferente = conflito e origem preservada (código 2); limpa dirs
+    vazios mantendo `library/explo`; dispara `startScan` no Navidrome (admin
+    de serviço lido de `/opt/explo/state/.env`, sem imprimir) e `SIGHUP` no
+    `bliss-bridge`. Modos `--dry-run`, `--all`, `--track`, `--artist`,
+    `--starred-only`, `--min-age-days`, `--no-scan`. `--starred-only` lê
+    somente `SELECT` no `navidrome.db` (`annotation.starred=1` do usuário
+    `juca`).
+  - `music/explo/systemd/explo-export.{service,timer}` instalados em
+    `/etc/systemd/system` na player, `daemon-reload` feito, **disabled e
+    inactive** (não habilitar sem aprovação do piloto; timer diário 04:30
+    roda `--all --starred-only --min-age-days 7`). Habilitar depois:
+    `systemctl enable --now explo-export.timer`.
+- Opção escolhida para exportação: movimento direto atômico (preserva tags
+  do Explo e não depende do DN/imports), validado com a faixa real
+  `Evanescence/Fallen (2003)/02 - Bring Me to Life.opus`:
+  1. movida temporariamente para `library/explo/Evanescence/Fallen (2003)/`;
+     rescan Navidrome mostrou path `explo/Evanescence/...`;
+  2. `--all --dry-run` e `--track "Bring Me" --dry-run` listaram o MOVE;
+     `--all --starred-only --dry-run` retornou 0 (sem estrela);
+  3. `star.view` no Navidrome → `--starred-only --dry-run` passou a listar 1
+     (`annotation item_type=media_file starred=1`);
+  4. execução real `--all --starred-only` moveu de volta para
+     `library/Evanescence/Fallen (2003)/`, removeu dirs vazios
+     (`library/explo` vazio), disparou `startScan` + SIGHUP;
+     arquivo reapareceu no caminho padrão, DB atualizado, `bliss` 83
+     faixas; estrela de teste removida via `unstar.view` ao final.
+- `README` do explo atualizado com seção de isolamento/exportação. Ainda
+  não houve download real de playlist do Explo nem ativação de agenda.
+
+### 16.5 Fase 5 — Storage Podman rootless (`vfs` → overlay + fuse-overlayfs)
+
+- Diagnóstico: `/usr/bin/fuse-overlayfs` presente, mas o Podman 5.3.2/Alpine
+  **não aceita** `--storage-driver=fuse-overlayfs` (`driver not supported`);
+  o modo suportado é `driver = "overlay"` com
+  `[storage.options] mount_program = "/usr/bin/fuse-overlayfs"` no
+  `~/.config/containers/storage.conf` (testado em HOME/storage temporário:
+  `Native Overlay Diff: false` e container alpine OK).
+- Migração executada com aprovação do usuário:
+  - backup `~/.config/containers/storage.conf.bak.pre-fuse` e
+    `~/backups/crontab.pre-fuse.bak`;
+  - parada `slskd`/`downtify`/`gluetun`; storage antigo movido para
+    `storage.vfs.bak`; novo `~/.config/containers/storage.conf` com overlay +
+    `/usr/bin/fuse-overlayfs`; `podman info` confirmou driver overlay,
+    `Native Overlay Diff: false`, executável fuse-overlayfs;
+  - imagem `localhost/slskd-ffmpeg:latest` **rebuildada** (`podman build
+    --isolation chroot --network host`, 415 MB, id
+    `a28683995f9f...`); `podman-compose up -d` em `music/slskd` (puxou
+    gluetun digest) e `music/downtify` (puxou 3.16.1); configs/dados/CIFS
+    preservados (md5 do hook dentro do container permaneceu
+    `4aa50a8d...`);
+  - containers agora usam GraphDriver `overlay`; `gluetun`/`slskd`/
+    `downtify` healthy; `/health` 200; `slskd` egresso `155.181.176.184`,
+    `downtify` `177.139.99.155`;
+  - backup vfs antigo removido (`storage.vfs.bak`; cleanup com `podman
+    unshare rm -rf` após permissões de subuid): storage novo **1,1 GB** vs
+    13,4 GB antigo; `df -h /` do CT caiu de ~14,1 GB (38%) para **1,8 GB
+    (5%)**.
+- **Cron corrigido:** `podman healthcheck run` aceita só 1 container por
+  chamada; a linha antiga com 3 nomes não atualizava o `slskd` (ficava
+  `(starting)`). Agora são 3 linhas separadas (`gluetun`, `slskd`,
+  `downtify`) a cada 2 min; todos healthy.
+- Rollback documentado: restaurar `storage.conf.bak.pre-fuse` +
+  `crontab.pre-fuse.bak`, parar containers, remover storage overlay com
+  `podman unshare rm -rf ~/.local/share/containers/storage` e recriar vfs
+  (`driver = "vfs"`) re-puxando/rebuildando imagens (o backup vfs foi
+  removido após validação para liberar disco; configs e dados nunca foram
+  apagados).
+
+### 16.6 Fase 6 — E2E ponta a ponta e documentação
+
+- **Streaming Downtify:** validado na Fase 2 (YouTube Music `206
+  audio/mp4`, cache local de 3,3 MB, nada novo em library); após a
+  migração, `downtify` recriado e `/api/health` ok.
+- **E2E DroppedNeedle (1 faixa FLAC):** `POST /api/v3/requests/tracks` com
+  `Evanescence – Bring Me to Life` (recording MBID
+  `c24eb26a-04d6-4f09-9449-9bc334f78ede`, Fallen, release
+  `f1f737d3-1576-389b-b92e-d42c078ee6e5`):
+  - task `49fd3efa36d34ccb9316791a3ccf857d`: `queued` → download 1/1 via
+    slskd/Gluetun → `processing` → `completed` (`outcome=imported
+    imported=1`);
+  - o primeiro peer falhou e gerou um `.opus` órfão em
+    `downloads/[2003] Fallen/` (fora da task re-tentada); a task foi
+    blocklistada para aquele source e o peer seguinte entregou a faixa; o
+    órfão foi removido manualmente após confirmar logs;
+  - arquivo final: `/mnt/hd1/Music/library/Evanescence/Fallen (2003)/02 -
+    Bring Me to Life.opus`, 7.848.435 bytes, `codec_name=opus`,
+    `sample_rate=48000`, 2 ch, `~264.725 kbps` VBR (256k SoX), tags
+    MusicBrainz completas (recording MBID `c24eb26a…`, album MBID
+    `2187d248…`, ISRC etc.) + `cover.jpg`/`.lrc`;
+  - `startScan` Navidrome → media_file do path presente; `SIGHUP` no
+    `bliss-bridge` → `/health` 83 tracks/11 artistas/13 álbuns,
+    `unmatched_bliss=0`; `getSimilarSongs2` para a nova faixa → `Maximize`,
+    `From Hell With Love`, `No Easy Way Out` (bridge e Subsonic OK).
+- **Exportação Explo:** testada com a mesma faixa (ver §16.4): `--dry-run`,
+  `--starred-only` antes/depois de `star.view`, move real de
+  `library/explo/...` → `library/Evanescence/Fallen (2003)/`, limpeza de
+  dirs vazios, rescan Navidrome + HUP `bliss`, remoção da estrela de teste.
+- **Docs:** `slskd/README.md`, `droppedneedle/README.md`,
+  `downtify/README.md`, `explo/README.md`, `NOTES.md` e nota Obsidian
+  `Linux/LXC/Music Stack - slskd DroppedNeedle Opus.md` (ambos os vaults)
+  atualizados; `Linux/Openwrt/Rede Casa/05 - LXC Containers.md` ganhou nota
+  da mudança de rota do CT 230 (gateway direto WAN TIM) e backup.
+- **Pendências explícitas:** (1) importar histórico no ListenBrainz para
+  destravar playlists do `Explo`; (2) piloto `weekly-exploration
+  --download-mode=skip` e depois 1 faixa real via `run-playlist.sh` antes de
+  habilitar timer/agenda; (3) ajustar `opus-import.patch` para importar
+  MP3/M4A AAC nativos (hook agora preserva lossy) + rebuild ARM64 do DN;
+  (4) linha `missing=1` do Kevin MacLeod permanece no DB do Navidrome
+  (inofensiva; não afeta as 83 faixas reais/analisadas).

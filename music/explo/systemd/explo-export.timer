@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer diário de exportação das favoritas do Explo (desabilitado até aprovação do piloto)
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=explo-export.service
+
+[Install]
+WantedBy=timers.target

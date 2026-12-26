@@ -5,12 +5,15 @@ Componente de download do fluxo de música self-hosted: o `slskd` roda no LXC
 Soulseek exclusivamente pelo túnel WireGuard do **Gluetun** (peer dedicado
 `10.66.66.7/32` na `wg0` da OCI `155.181.176.184`).
 Depois do download, um hook nativo (`DownloadDirectoryComplete`) converte os
-formatos baixados (`.flac`, `.mp3`, `.m4a`, `.wav`, `.ape`, `.wv`) para
-`.opus` (128k VBR) no mesmo diretório de `downloads`; o DroppedNeedle importa
-e tagueia o `.opus` em `/mnt/transpeed1/Music/library`, que o Navidrome
-escaneia p/ streaming de música. O **Explo** (`../explo/`) é um segundo
-consumidor opcional da API do slskd: aguarda o hook gerar o `.opus` e move a
-faixa para `library/explo` (o Navidrome também escaneia essa subpasta). O
+formatos **lossless** baixados (`.flac`, `.wav`, `.ape`, `.wv` e `.m4a`
+somente quando o `ffprobe` confirma ALAC) para `.opus` **256k VBR** (SoX
+resample 48 kHz, `-application audio`, `compression_level 10`) no mesmo
+diretório de `downloads`; `.mp3` e `.m4a` AAC ficam intactos (sem
+transcodificação lossy→lossy). O DroppedNeedle importa e tagueia o `.opus`
+em `/mnt/transpeed1/Music/library`, que o Navidrome escaneia p/ streaming de
+música. O **Explo** (`../explo/`) é um segundo consumidor opcional da API do
+slskd: aguarda o hook gerar o `.opus` e move a faixa para `library/explo`
+(o Navidrome também escaneia essa subpasta). O
 Jellyfin desta casa é **só p/ vídeos** (NanoPi/gateway, shares de
 filmes/séries/animes) — não escaneia a library de música.
 
@@ -34,13 +37,20 @@ filmes/séries/animes) — não escaneia a library de música.
 ## Topologia
 
 - **LXC:** Alpine unprivileged `10.10.10.230`, usuário `juca` (UID `1000`).
-- **Podman rootless:** driver `vfs`, `BUILDAH_ISOLATION=chroot`; `/run/user/1000` persistido via OpenRC.
+- **Podman rootless:** driver `overlay` com `mount_program =
+  /usr/bin/fuse-overlayfs` (migrado de `vfs` em 2026-12-25/26;
+  `/home/juca/.local/share/containers/storage` caiu de ~13,4 GB para ~1,1 GB
+  e o `/` do CT de ~14,1 GB/38% para ~1,8 GB/5%), `BUILDAH_ISOLATION=chroot`;
+  `/run/user/1000` persistido via OpenRC.
 - **Rede:** `gluetun` e `slskd` sobem no projeto `slskd` (rede bridge
   `slskd_default`, `10.89.0.0/24`). O `gluetun` cria `tun0` (`10.66.66.7/32`)
   e mantém firewall default DROP (kill switch); o `slskd` compartilha esse
-  netns. O tráfego externo do túnel sai pela rota padrão da LXC (gateway
+  netns. O tráfego externo do túnel sai pela rota padrão da LXC (desde
+  2026-12-26 gateway `10.10.10.1`, WAN residencial TIM; antes era
   `10.10.10.23`) até o endpoint público da OCI, onde o peer `10.66.66.7/32`
-  está autorizado na `wg0`.
+  está autorizado na `wg0`. O `downtify` também usa a rota padrão e agora sai
+  pela WAN residencial, enquanto o `slskd` continua saindo **só** pelo IP da
+  OCI (`155.181.176.184`).
 - **Portas:** `5030/5031` (web/API) são publicadas pelo Gluetun na LXC
   (`FIREWALL_INPUT_PORTS=5030,5031`). `50300/50301` (Soulseek) não são
   publicadas na LXC: a OCI faz `DNAT` direto para `10.66.66.7` (entrada via
@@ -60,12 +70,12 @@ wg0 OCI (peer 10.66.66.7/32) ◄── Gluetun (netns compartilhado com slskd)
     │                              ├─ 5030/5031 web/API (publicadas na LXC)
     │                              ├─ TUN: /dev/net/tun concedido no CT 230
     │                              ├─ /mnt/transpeed1/Music/downloads
-    │                              │       └─ hook flac2opus.sh (convertíveis -> Opus 128k VBR)
+    │                              │       └─ hook flac2opus.sh (lossless -> Opus 256k VBR; MP3/AAC intactos)
     │                              ├─ /mnt/transpeed1/Music/share-temp
     │                              └─ /mnt/transpeed1/Music/library
     │                                           ▲
     └─ retorno do túnel pela rota padrão      DroppedNeedle (LXC player 10.10.10.66)
-       da LXC via 10.10.10.23                  importa .opus / tagueia
+       da LXC via 10.10.10.1 (WAN TIM)          importa .opus / tagueia
                                                         │
                                                 Navidrome (música)
                                                         Jellyfin: só vídeos, outra stack
@@ -82,7 +92,7 @@ wg0 OCI (peer 10.66.66.7/32) ◄── Gluetun (netns compartilhado com slskd)
 | `docker-compose.yaml` | Orquestração Podman rootless: serviço `gluetun` (kill switch WireGuard, portas `5030/5031`, firewall) + `slskd` com `network_mode: service:gluetun` (env explícito, sem a chave WireGuard), volumes, healthchecks e `SLSKD_CONFIG=/app/config/slskd.yml`. |
 | `.env.example` | Modelo de `.env` (credenciais do slskd, `MUSIC_BASE_PATH` e variáveis do Gluetun/WireGuard, sem chaves reais). |
 | `config/slskd.yml.example` | Configuração no schema atual (`integrations`, `transfers.upload` e `web.authentication.api_keys`), **sem** interpolação de variáveis; o CIDR de exemplo já cobre o IP do Gluetun na rede podman. |
-| `config/scripts/flac2opus.sh` | Hook de pós-download: converte formatos convertíveis (`.flac/.mp3/.m4a/.wav/.ape/.wv`) → `.opus` 128k VBR no mesmo diretório de `downloads`, valida com `ffprobe`, troca de forma atômica, apaga o original só após sucesso, restaura em falha e remove diretórios vazios; `.opus/.ogg` nativos passam como estão. |
+| `config/scripts/flac2opus.sh` | Hook de pós-download: converte **apenas fontes lossless** (`.flac`, `.wav`, `.ape`, `.wv`, e `.m4a` só se `ffprobe` confirmar `alac`) → `.opus` **256k VBR** (SoX 48 kHz, `compression_level 10`, `-application audio`) no mesmo diretório de `downloads`, valida com `ffprobe`, troca de forma atômica, apaga o original só após sucesso, restaura em falha e remove diretórios vazios; `.mp3` e `.m4a` AAC ficam intactos; `.opus/.ogg` nativos passam como estão. |
 
 ### Credenciais
 
@@ -214,10 +224,14 @@ export XDG_RUNTIME_DIR=/run/user/1000
 podman healthcheck run gluetun slskd downtify
 ```
 
-Cron do usuário `juca` na LXC:
+Cron do usuário `juca` na LXC (três linhas separadas porque
+`podman healthcheck run` aceita **um** container por invocação; antes a linha
+com três nomes mantinha o `slskd` em `(starting)`):
 
 ```cron
-*/2 * * * * XDG_RUNTIME_DIR=/run/user/1000 podman healthcheck run gluetun slskd downtify >/dev/null 2>&1
+*/2 * * * * XDG_RUNTIME_DIR=/run/user/1000 podman healthcheck run gluetun >/dev/null 2>&1
+*/2 * * * * XDG_RUNTIME_DIR=/run/user/1000 podman healthcheck run slskd >/dev/null 2>&1
+*/2 * * * * XDG_RUNTIME_DIR=/run/user/1000 podman healthcheck run downtify >/dev/null 2>&1
 ```
 
 Autostart no boot: `/etc/local.d/music-stack.start` (OpenRC `local`) garante
@@ -237,23 +251,24 @@ Disparado pelo evento `DownloadDirectoryComplete`:
 1. Lê `localDirectoryName` de `SLSKD_SCRIPT_DATA` via `jq` e valida, por
    prefixo e por `realpath`, que o caminho está dentro de `/app/downloads`
    (inclusive contra `..` e links simbólicos).
-2. Para cada download **conversível** (ignorando arquivos ocultos):
-   `.flac`, `.mp3`, `.m4a`, `.wav`, `.ape`, `.wv` — ou seja, FLAC (preferido)
-   e, quando não há FLAC, o melhor lossy que o DroppedNeedle baixou
-   (MP3 320, M4A/AAC, MP3 256). `.opus`/`.ogg` não entram: pousam como estão.
+2. Para cada download **lossless** (ignorando arquivos ocultos):
+   `.flac`, `.wav`, `.ape`, `.wv` e `.m4a` **somente quando o `ffprobe`
+   confirma `codec_name == alac`**. `.mp3` e `.m4a` AAC (e qualquer lossy
+   não listado) **não são tocados** — nada de transcodificação lossy→lossy.
+   `.opus`/`.ogg` não entram: pousam como estão.
    - se o `.opus` final já existir e for um Opus válido, remove apenas o
      arquivo original residual (idempotência);
    - renomeia o original para um nome oculto `.{name}.flac2opus.$$.tmp`,
      para que o DroppedNeedle não o veja durante a conversão;
    - converte para um temporário oculto no mesmo diretório
-     `.${stem}.opus.tmp.$$.opus` com `libopus`, `128k` VBR, esforço máximo
-     `compression_level 10` e `-application audio`, preservando metadados;
+     `.${stem}.opus.tmp.$$.opus` com reamostragem SoX de alta precisão
+     (`-af "aresample=48000:resampler=soxr:precision=28"`), `libopus`,
+     **`256k` VBR**, esforço máximo `compression_level 10`,
+     `-application audio` e `-map_metadata 0`;
    - **sanitiza metadados**: remove chaves de comentário fora de
      `0x20–0x7D` exceto `=` (ex.: a chave `❤` de M4As iTunes, que o
      DroppedNeedle recusa ao regravar tags Vorbis), via remux `-c copy`
-     por chave inválida, antes de validar/publicar
-     (é o teto de qualidade/espaço do libopus nessa taxa; abaixo de ~112 kbps
-     o Opus sai da faixa `mp3_320` e a política `quality_min` rejeita);
+     por chave inválida, antes de validar/publicar;
    - valida o temporário com `ffprobe` (codec `opus`, duração > 0 e arquivo
      não vazio);
    - só então faz `mv` atômico para o `.opus` final no mesmo diretório e
@@ -265,21 +280,29 @@ Disparado pelo evento `DownloadDirectoryComplete`:
    para `library` (sem conversão para `.m4a`). O Explo, quando habilitado,
    também observa `downloads`, espera a conversão terminar e move o `.opus`
    para `library/explo`; os dois clientes não devem consumir a mesma fila
-   simultaneamente.
+   simultaneamente (ver o wrapper de janela exclusiva em `../explo/README.md`).
 
 Bitrate configurável pelo ambiente do container, por exemplo
-`OPUS_BITRATE=96k`; o padrão é `128k` (recomendado para manter a faixa de
-qualidade).
+`OPUS_BITRATE=192k`; o padrão é **`256k` VBR** (qualidade audiófila; Opus
+≥112 kbps cai na faixa `mp3_320` da política do DroppedNeedle, então tanto
+192k quanto 256k são aceitos por `quality_min=mp3_256`/receita atual).
 
-Testes reais do hook no container: FLAC, MP3 320, M4A e WAV sintéticos →
-arquivo único `.opus` válido no mesmo diretório, original apagado; MP3 com
-metadado `❤=1` → chave removida, demais tags preservadas; FLAC corrompido
-restaurado; path com `..` ignorado.
+Teste real do hook no container (2026-12-26): FLAC sintético → `.opus` 48 kHz
+~272 kbps VBR válido (original removido); M4A ALAC → `.opus` idem; MP3 320 e
+M4A AAC permaneceram byte-a-byte intactos (sem `.opus` gerado).
+
+> ⚠️ **Compatibilidade pendente no patch do DroppedNeedle:** o
+> `opus-import.patch` atual ainda trata `.mp3` e `.m4a` como "convertidos
+> para `.opus`" (`CONVERTED_SOURCE_EXTENSIONS`), herança de quando o hook
+> convertia lossy. Com o hook agora preservando `.mp3`/AAC, o fallback lossy
+> do DN precisará de um ajuste no patch (aceitar o arquivo original quando
+> não houver `.opus`); o fluxo **FLAC/lossless** continua 100% funcional e
+> foi revalidado E2E em 2026-12-26.
 
 Os 112 `.flac` de `/mnt/transpeed1/Music/share-temp` foram convertidos
-in-place para `.opus` 128k VBR com a mesma receita (`ffmpeg -c:a libopus -b:a
-128k -vbr on -compression_level 10`), validados um a um com `ffprobe` antes de
-apagar o `.flac`. Os `.m4a` (41; a `playlist.m3u` referencia 40, todos
+in-place para `.opus` 128k VBR historicamente (`ffmpeg -c:a libopus -b:a 128k`),
+validados um a um com `ffprobe` antes de apagar o `.flac`; eles permanecem
+como estão. Os `.m4a` (41; a `playlist.m3u` referencia 40, todos
 presentes), 2 `.mp3` e `playlist.m3u` existentes foram mantidos.
 
 ## Gluetun ativo — topologia, portas e firewall

@@ -90,7 +90,9 @@ podman restart navidrome                                  # recarrega agentes (N
   `entrypoint.sh`): primeiro scan no boot, depois a cada `RESCAN_INTERVAL`
   (padrão 1800 s) ou **sob demanda** com
   `podman kill -s HUP bliss-bridge` — o SIGHUP dispara um scan imediato e o
-  índice é recarregado no próximo request.
+  índice é recarregado no próximo request. Após importar/promover faixas no
+  Navidrome, dispare `startScan` (Subsonic) e o SIGHUP; o script
+  `../explo/scripts/export-to-library.sh` já faz isso automaticamente.
 - **Scan em paralelo**: 2 workers (`BLISS_WORKERS`, padrão 2) — ~2× mais
   rápido em reanálises completas.
 - **Arquivos corrompidos**: após 5 falhas consecutivas (mesmo mtime+size),

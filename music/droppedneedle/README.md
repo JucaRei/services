@@ -155,11 +155,14 @@ versionada). O Explo, se habilitado, usa uma chave separada
 
 O `slskd` baixa o arquivo em `/app/downloads` (na LXC 230,
 `/mnt/transpeed1/Music/downloads`). O hook
-`slskd/config/scripts/flac2opus.sh` converte formatos convertíveis
-(`.flac/.mp3/.m4a/.wav/.ape/.wv`) **no mesmo diretório** para `.opus` 128k
-VBR, valida com `ffprobe`, remove o original somente após o `mv` atômico do
-`.opus` validado e limpa diretórios vazios. O `.opus` permanece em
-`downloads`; não há conversão posterior para `.m4a`.
+`slskd/config/scripts/flac2opus.sh` converte **somente fontes lossless**
+(`.flac`, `.wav`, `.ape`, `.wv` e `.m4a` só com `ffprobe` confirmando
+`alac`) **no mesmo diretório** para `.opus` **256k VBR** (resample SoX 48 kHz
+`aresample=48000:resampler=soxr:precision=28`, `application audio`,
+`compression_level 10`), valida com `ffprobe`, remove o original somente
+após o `mv` atômico do `.opus` validado e limpa diretórios vazios. `.mp3` e
+`.m4a` AAC ficam intactos (sem transcodificação lossy→lossy). O `.opus`
+permanece em `downloads`; não há conversão posterior para `.m4a`.
 
 O patch `patches/opus-import.patch` adapta o DroppedNeedle para esse fluxo:
 
@@ -181,20 +184,30 @@ O patch `patches/opus-import.patch` adapta o DroppedNeedle para esse fluxo:
   para as faixas MP3 equivalentes (`>=112` kbps → `mp3_320`, `>=80` →
   `mp3_256`, `>=48` → `mp3_192`, abaixo disso `low`); WAV/APE/WV leem pelas
   entradas FLAC; M4A com bit depth (ALAC) também lê como FLAC/lossless e
-  M4A/AAC sem bit depth lê pela faixa MP3. Com a receita
-  `[flac hi_res, mp3 320_plus (>=320), mp3 custom 256–319]` (o `quality_min`
-  derivou para `mp3_256`), FLAC é sempre a primeira escolha; sem FLAC, aceita
-  MP3 320 / M4A / MP3 256 — e o hook converte tudo para Opus 128k VBR
-  (~125 kbps), que cai na faixa `mp3_320`, satisfazendo `QualityAllowed`,
-  `UpgradeFloor` e `RecipeListed`. Não foi criado um `RecipeFormat::Opus`.
+  M4A/AAC sem bit depth lê pela faixa MP3. Política conferida via API em
+  2026-12-26: `quality_min=mp3_256`, `quality_max=lossless`,
+  `quality_cutoff=lossless`, `upgrade_allowed=false`, receita
+  `[flac hi_res, mp3 320_plus (>=320), mp3 custom 256–319]`. FLAC/lossless é
+  a primeira escolha; sem FLAC, aceita MP3 320 / M4A / MP3 256 — e o hook
+  agora deixa esse lossy **intacto** (não gera mais `.opus` de MP3/AAC).
+- **⚠️ Pendência de compatibilidade:** o patch atual ainda lista
+  `.mp3`/`.m4a` em `CONVERTED_SOURCE_EXTENSIONS` (esperava `.opus` do hook
+  antigo). O fluxo FLAC/lossless está validado E2E em 2026-12-26 (arquivo
+  importado como `.opus` 48 kHz ~265 kbps VBR, SoX, tags MusicBrainz OK),
+  mas o fallback lossy do DN precisará aceitar o arquivo original quando o
+  `.opus` não existir (ajuste futuro no patch + rebuild da imagem).
 - O formato `.opus` é preservado na importação e no tagueamento; o
   DroppedNeedle não converte para `.m4a`.
 
-O fluxo foi testado ponta a ponta em 2026-12-22: solicitação no DroppedNeedle →
-download FLAC (ou MP3/M4A na falta de FLAC) no `slskd` → hook gera `.opus`
-em `downloads` → importação e tagueamento em `/data/library`. A biblioteca
-compartilhada em `share-temp` tem os 112 FLACs convertidos in-place para
-`.opus` 128k VBR, mantendo os `.m4a` (41), `.mp3` (2) e `playlist.m3u`.
+O fluxo foi testado ponta a ponta em 2026-12-22 e revalidado em 2026-12-26
+(`Evanescence – Bring Me to Life`, task `49fd3efa…`, `imported=1` em
+`library/Evanescence/Fallen (2003)/02 - Bring Me to Life.opus`): pedido de
+uma faixa → download no `slskd` via OCI → hook gera `.opus` em `downloads` →
+importação e tagueamento em `/data/library` → rescan Navidrome + `bliss`
+analisa → `getSimilarSongs2` responde. A biblioteca compartilhada em
+`share-temp` tem os 112 FLACs convertidos in-place historicamente para
+`.opus` 128k VBR (mantidos assim; o hook atual gera 256k VBR para novas
+conversões lossless), mantendo os `.m4a` (41), `.mp3` (2) e `playlist.m3u`.
 
 Testes do patch: `cargo test --release --offline -p droppedneedle-acquire
 --lib` (140 testes), `cargo test --release --offline -p droppedneedle-catalog
@@ -202,8 +215,10 @@ Testes do patch: `cargo test --release --offline -p droppedneedle-acquire
 
 **Atenção (Explo):** o Explo também observa `downloads` do `slskd` para
 mover `.opus` até `library/explo`. Não deixe os dois consumindo a mesma fila
-ao mesmo tempo; isole/desabilite um dos clientes antes de habilitar downloads
-do Explo (ver [`../explo/README.md`](../explo/README.md)).
+ao mesmo tempo; o isolamento atual usa o wrapper
+`explo/scripts/run-playlist.sh` (pausa o container `droppedneedle` durante a
+janela exclusiva do Explo e sempre despausa no fim) — ver
+[`../explo/README.md`](../explo/README.md).
 
 ## Portas e rede
 

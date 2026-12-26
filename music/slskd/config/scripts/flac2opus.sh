@@ -2,15 +2,13 @@
 set -eu
 
 SRC_ROOT="/app/downloads"
-# Melhor custo-benefício áudio/espaço neste formato: Opus a 128k VBR
-# (alvo; o VBR sem teto gasta bits só onde a música pede), esforço máximo
-# de compressão (10) com aplicação de áudio — o teto de qualidade do
-# libopus nessa taxa, ~metade do tamanho de um MP3 256k de qualidade
-# equivalente. Não baixar o alvo sem rever a faixa de qualidade do
-# DroppedNeedle: Opus abaixo de ~112 kbps sai da faixa mp3_320 que a
-# política (`quality_min=mp3_320`) aceita. `OPUS_BITRATE` permite baixar
-# mesmo assim (ex.: 96k) ciente disso.
-BITRATE="${OPUS_BITRATE:-128k}"
+# Qualidade máxima: Opus a 256k VBR (alvo; o VBR gasta bits só onde a
+# música pede), esforço máximo de compressão (10) com aplicação de áudio.
+# O hook converte APENAS fontes lossless (.flac/.wav/.ape/.wv e .m4a
+# SOMENTE quando o ffprobe confirma codec_name == alac); .mp3 e .m4a AAC
+# ficam intactos (nada de transcodificação lossy→lossy). `OPUS_BITRATE`
+# permite ajustar o alvo (ex.: 192k) sem editar o script.
+BITRATE="${OPUS_BITRATE:-256k}"
 
 # Extrai o diretório baixado do JSON enviado pelo slskd no evento
 # DownloadDirectoryComplete. Trate o conteúdo como dado não confiável.
@@ -63,14 +61,29 @@ is_valid_opus() {
   awk -v d="$duration" 'BEGIN { exit !(d > 0) }'
 }
 
-# Downloads preferidos, nesta ordem de qualidade: FLAC (e os demais
-# lossless: WAV/APE/WV, M4A-ALAC) primeiro; sem eles, o melhor lossy que o
-# DroppedNeedle baixou (MP3 320, M4A/AAC). Tudo vira Opus 128k VBR no mesmo
-# diretório: sem re-codificar um .opus/.ogg que já seja Opus (fora daqui,
-# esses pousam como estão e o DroppedNeedle os importa nativos).
+# Só fontes lossless viram Opus. MP3 e M4A/AAC passam intactos (sem perda
+# de geração lossy→lossy); M4A só entra quando o ffprobe confirma ALAC.
+is_lossless_source() {
+  _file="$1"
+  _name="${_file##*/}"
+  _ext="${_name##*.}"
+  _ext="$(printf '%s' "$_ext" | tr '[:upper:]' '[:lower:]')"
+  case "$_ext" in
+    flac|wav|ape|wv) return 0 ;;
+    m4a)
+      _codec="$(ffprobe -v error -select_streams a:0 \
+        -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 \
+        "$_file" 2>/dev/null || true)"
+      [ "$_codec" = "alac" ] || return 1
+      return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Candidatos lossless: FLAC, WAV, APE, WV e M4A (ALAC confirmado no loop).
 find "$REAL_DIR" -type f \( \
-    -iname '*.flac' -o -iname '*.mp3' -o -iname '*.m4a' \
-    -o -iname '*.wav' -o -iname '*.ape' -o -iname '*.wv' \
+    -iname '*.flac' -o -iname '*.wav' -o -iname '*.ape' \
+    -o -iname '*.wv' -o -iname '*.m4a' \
   \) > "$LIST_FILE"
 
 # Remove chaves de comentário que o DroppedNeedle recusa ao regravar tags
@@ -107,6 +120,9 @@ while IFS= read -r file; do
   esac
 
   dir="${file%/*}"
+  # Deixa .mp3 e .m4a AAC (e qualquer outra fonte lossy) intactos.
+  is_lossless_source "$file" || continue
+
   # Stem é tudo antes da ÚLTIMA extensão (nomes têm pontos: "01. Track.flac").
   stem="${name%.*}"
   out="${dir}/${stem}.opus"
@@ -131,7 +147,8 @@ while IFS= read -r file; do
   TMP_FILE="${dir}/.${stem}.opus.tmp.$$.opus"
   rm -f "$TMP_FILE"
   if ffmpeg -nostdin -loglevel error -y -i "$hidden" \
-      -map 0:a:0 -c:a libopus -b:a "$BITRATE" -vbr on -compression_level 10 \
+      -map 0:a:0 -af "aresample=48000:resampler=soxr:precision=28" \
+      -c:a libopus -b:a "$BITRATE" -vbr on -compression_level 10 \
       -application audio \
       -map_metadata 0 "$TMP_FILE" \
     && sanitize_metadata "$TMP_FILE" \

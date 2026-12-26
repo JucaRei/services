@@ -5,19 +5,41 @@ rootless (`juca`), `network_mode: host` e `userns_mode` padrão (root do
 container mapeado para `juca` no host). Serve como fonte alternativa para
 músicas que não estão no Soulseek: YouTube Music, YouTube e SoundCloud
 (lossy, ~128–160 kbps no yt-dlp). O `slskd` + `DroppedNeedle` continuam
-sendo o caminho de qualidade (FLAC → Opus 128k VBR) e o `bliss-bridge` no
-Navidrome segue cuidando do ranking/playlist semanal.
+sendo o caminho de qualidade (lossless → Opus 256k VBR SoX; MP3/AAC
+intactos) e o `bliss-bridge` no Navidrome segue cuidando do
+ranking/playlist semanal.
 
 A UI fica em `http://10.10.10.230:8000` e, com TLS interno do Caddy, em
 `https://downtify.home.lan` (o DNS `*.home.lan` já aponta para o gateway
 `10.10.10.27`).
 
-> **Estado dos providers (2026-12-23):** `soundcloud` foi validado ponta a
-> ponta; `youtube-music`/YouTube estão bloqueados pelo IP da OCI com
-> “Sign in to confirm you're not a bot” (testado sem cookies). A ordem atual
-> de providers é `["soundcloud","youtube-music"]`; para usar YouTube, suba
-> `cookies.txt` em **Settings → YouTube cookies** (fica em `/data`, nunca no
-> repo). O download de teste do SoundCloud foi removido da library.
+> **Estado dos providers (2026-12-26):** `soundcloud` foi validado ponta a
+> ponta; `youtube-music`/YouTube voltaram a funcionar após o CT 230 passar a
+> sair pela WAN residencial TIM (`gateway 10.10.10.1`) em vez da rota
+> `10.10.10.23`/OCI — busca e streaming de faixa do YouTube Music testados
+> com sucesso sem cookies (o `slskd` continua saindo **só** pela OCI
+> `155.181.176.184` via Gluetun/tun0, kill switch ativo). A ordem atual de
+> providers é `["soundcloud","youtube-music"]`; cookies do YouTube não estão
+> configurados (`/api/cookies` → `configured=false`) e só são necessários
+> para conteúdo com bot-check/idade restrita. Para usar cookies, veja
+> **Stream sem download / Saved Links / Cookies** abaixo. O download de
+> teste do SoundCloud foi removido da library.
+
+> **Stream-Only / Saved Links (ouvir sem gravar na library):** o Downtify
+> 3.16.1 tem player/streaming embutido sem persistir faixa na biblioteca:
+> - `GET /api/stream?video_id=…` devolve uma URL direta temporária (não
+>   grava nada em disco);
+> - `GET /api/stream/file?video_id=…` baixa sob demanda para
+>   `/data/stream_cache` (rootfs local da LXC, LRU limitado por
+>   `DOWNTIFY_STREAM_CACHE_MB=256`) e serve com suporte a seek; **não cria
+>   arquivo em `/downloads`/library**.
+> - `/api/library/saved-links` (`GET`/`PUT`/`DELETE`) salva links de
+>   playlist/álbum só para o usuário da UI, **sem baixar nada**.
+>
+> Teste real em 2026-12-26: busca YouTube Music (20 resultados) e
+> `GET /api/stream/file?video_id=…` com `Range` retornaram `206
+> audio/mp4` (1 MiB lidos), apenas 3,3 MB em `data/stream_cache`, e nenhum
+> arquivo novo em `/mnt/transpeed1/Music/library`.
 
 > Equivalente ao `Downtify → library` do diagrama alvo: os downloads saem
 > organizados em `Artist/Album` direto em `/mnt/transpeed1/Music/library`,
@@ -167,6 +189,29 @@ docker exec caddy-proxy caddy reload --config /etc/caddy/Caddyfile --adapter cad
 
 ---
 
+### Stream sem download, providers e cookies do YouTube
+
+- **Providers:** a ordem persistida é `soundcloud` e depois `youtube-music`
+  (`audio_providers` em `data/settings.json`). Ajuste em **Settings →
+  Providers** se quiser priorizar YouTube Music.
+- **Ouvir sem baixar:** use a busca/player embutido da UI (endpoints
+  `/api/stream` e `/api/stream/file`); o áudio fica temporariamente em
+  `/data/stream_cache` e é descartado por LRU, sem tocar em `/downloads`.
+  **Saved Links** em `/api/library/saved-links` guarda playlists/álbuns
+  apenas como referência, sem download.
+- **Cookies do YouTube (passo exato, só se o bot-check aparecer):** na UI
+  faça login em `https://downtify.home.lan`, abra **Settings → YouTube
+  cookies**, clique para enviar/escolher o `cookies.txt` no formato Netscape
+  e salve. O arquivo fica em `/data` (rootfs local da LXC, Volume `./data`,
+  ignorado pelo git) e **nunca** deve ir para o repo/prompts/docs. A API
+  equivalente é `POST /api/cookies` com o conteúdo bruto do `cookies.txt`
+  (e `GET /api/cookies` mostra só metadados/health, `DELETE /api/cookies`
+  remove). Se `DOWNTIFY_COOKIES_FILE` estiver definido no ambiente, o upload
+  pela UI fica bloqueado (`locked=true`) e o caminho é gerenciado pelo
+  deploy. Cookies não são necessários para o fluxo normal atual pela WAN
+  residencial, mas resolvem trilhas com “Sign in to confirm you're not a
+  bot”/restrição de idade.
+
 ## Integrações opcionais
 
 - **slskd como fonte:** a pasta de downloads do `slskd` já está montada em
@@ -209,13 +254,17 @@ docker exec caddy-proxy caddy reload --config /etc/caddy/Caddyfile --adapter cad
 - **E2E SoundCloud:** uma faixa real foi baixada em
   `library/Kevin MacLeod/...` (ffprobe: 120,6 s, ~321 kbps, tags OK),
   validada e depois apagada via API, com fila e diretórios vazios limpos.
-- **YouTube/YouTube Music:** bloqueado pelo IP da OCI com bot-check
-  (“Sign in to confirm you're not a bot”), mesmo testando clientes do
-  yt-dlp; sem cookies no momento. Não é falha do compose.
+- **YouTube/YouTube Music:** estava bloqueado pelo IP da OCI com bot-check;
+  após a troca do gateway do CT 230 para `10.10.10.1` (WAN TIM, 2026-12-26),
+  busca e streaming do YouTube Music funcionaram sem cookies. `slskd`
+  permanece no IP da OCI (`155.181.176.184`) pelo Gluetun. Cookies continuam
+  opcionais para conteúdo restrito, via **Settings → YouTube cookies**.
 - Healthcheck do compose executado com `podman healthcheck run downtify`
   (status `healthy`); o `.metadata/` criado pela UI na library é interno do
   Downtify (metadados/imagens de artista) e fica oculto para o scanner do
-  Navidrome.
+  Navidrome. Após a migração do Podman rootless para overlay+fuse-overlayfs
+  (2026-12-26), o container `downtify` foi recriado e validado de novo
+  (`/api/health` ok, stream YouTube Music ok).
 
 ---
 
@@ -228,8 +277,10 @@ docker exec caddy-proxy caddy reload --config /etc/caddy/Caddyfile --adapter cad
   e rode de novo. O `downtify` está em `network_mode: host` e o
   `/dev/net/tun` do CT 230 já está concedido (pasta funciona para o Gluetun
   do slskd).
-- **YouTube retorna “Sign in to confirm you're not a bot”:** o IP da OCI é
-  tratado como datacenter; adicione `cookies.txt` em **Settings → YouTube
+- **YouTube retorna “Sign in to confirm you're not a bot”:** primeiro confira
+  se o CT 230 está com gateway `10.10.10.1` (`ip route` na LXC 230; o IP
+  residencial deve aparecer no `podman exec downtify ... ifconfig.me`). Se
+  ainda aparecer challenge, adicione `cookies.txt` em **Settings → YouTube
   cookies** (fica em `/data`) ou use SoundCloud. Cookies nunca vão para o
   repo.
 - **Não vejo a música no Navidrome:** confirme o arquivo em
