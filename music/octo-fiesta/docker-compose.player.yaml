@@ -1,0 +1,28 @@
+# Octo-Fiesta v0.12 na LXC `player` (Transpeed, ARM64)
+# Proxy transparente OpenSubsonic na frente do Navidrome (:4533),
+# escutando em :8099 (DNAT já ativo no host Transpeed) e publicado na OCI via Rathole.
+# Credenciais (DEEZER_ARL) ficam SOMENTE em /opt/octo-fiesta/.env (chmod 600) na player.
+services:
+  octo-fiesta:
+    image: ghcr.io/v1ck3s/octo-fiesta:latest
+    container_name: octo-fiesta
+    user: "1000:1000"
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - TZ=America/Sao_Paulo
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8099
+      - Subsonic__Url=http://127.0.0.1:4533
+      - Subsonic__MusicService=Deezer
+      - Subsonic__StorageMode=Cache
+      - Subsonic__CacheDurationHours=24
+      - Deezer__Arl=${DEEZER_ARL}
+      - Deezer__Quality=MP3_128
+      - Library__DownloadPath=/app/downloads
+    volumes:
+      - /mnt/hd1/Music/library:/app/downloads
+      - ./cache:/tmp/octo-fiesta-cache
+      - ./config:/app/config
