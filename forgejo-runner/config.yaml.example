@@ -1,21 +1,23 @@
 # Configuração do Forgejo Runner (Podman Socket no server.pve.lan)
+# Otimizado para baixo uso de RAM (2 vCPUs, ~1.6 GB RAM livre + swap).
 log:
   level: info
 
 runner:
   file: /data/.runner
-  capacity: 2
+  capacity: 1
   env_file: .env
-  timeout: 1h
+  timeout: 2h
   shutdown_timeout: 30s
   insecure: false
   fetch_timeout: 5s
-  fetch_interval: 5s
-  report_interval: 2s
+  fetch_interval: 10s
+  report_interval: 5s
   labels:
     - "homelab-x64:docker://node:22-bookworm-slim"
     - "ubuntu-latest:docker://catthehacker/ubuntu:act-latest"
     - "alpine:docker://alpine:3.21"
+    - "nix:docker://nixos/nix:latest"
 
 cache:
   enabled: true
@@ -28,8 +30,12 @@ container:
   enable_ipv6: false
   privileged: false
   options: ""
-  valid_volumes: []
-  docker_host: "unix:///run/podman/podman.sock"
+  valid_volumes:
+    - "forgejo-nix-store"
+    - "/opt/services/forgejo-runner/nix-cache"
+  # "-" = NAO expoe o socket do Podman dentro dos containers de job (mais seguro).
+  # O daemon do runner continua falando com /run/podman/podman.sock via DOCKER_HOST.
+  docker_host: "-"
   force_pull: false
   force_rebuild: false
 
