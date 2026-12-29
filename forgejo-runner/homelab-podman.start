@@ -1,0 +1,24 @@
+#!/bin/sh
+# /etc/local.d/homelab-podman.start — Autostart de containers Podman rootful na LXC server.pve.lan
+# Aguarda o socket /run/podman/podman.sock (OpenRC `podman`), remove jobs orfaos de CI
+# encerrados por queda de energia e sobe Obscura + Forgejo Runner.
+
+i=0
+while [ ! -S /run/podman/podman.sock ] && [ "$i" -lt 30 ]; do
+  sleep 1
+  i=$((i + 1))
+done
+
+# Limpa containers efemeros de jobs do Forgejo Actions interrompidos abruptamente
+STALE_JOBS=$(podman ps -a --filter "name=FORGEJO-ACTIONS-" --format "{{.ID}}" 2>/dev/null || true)
+if [ -n "$STALE_JOBS" ]; then
+  podman rm -f $STALE_JOBS >/dev/null 2>&1 || true
+fi
+
+if [ -f /opt/services/obscura/docker-compose.yaml ]; then
+  (cd /opt/services/obscura && podman-compose up -d) >/var/log/homelab-podman-obscura.log 2>&1 || true
+fi
+
+if [ -f /opt/services/forgejo-runner/docker-compose.yaml ]; then
+  (cd /opt/services/forgejo-runner && podman-compose up -d) >/var/log/homelab-podman-runner.log 2>&1 || true
+fi

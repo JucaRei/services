@@ -13,7 +13,7 @@ services:
   forgejo-db:
     image: docker.io/library/postgres:17-alpine
     container_name: forgejo-db
-    restart: unless-stopped
+    restart: always
     environment:
       TZ: ${TZ:-America/Sao_Paulo}
       POSTGRES_USER: ${POSTGRES_USER:-forgejo}
@@ -59,7 +59,7 @@ services:
   forgejo:
     image: codeberg.org/forgejo/forgejo:17-rootless
     container_name: forgejo
-    restart: unless-stopped
+    restart: always
     userns_mode: "keep-id:uid=1000,gid=1000"
     depends_on:
       forgejo-db:

@@ -32,11 +32,9 @@ services:
       options:
         max-size: "3m"
         max-file: "2"
-    mem_limit: 128M
-    deploy:
-      resources:
-        limits:
-          memory: 128M
+    # Nota LXC Alpine/OpenRC: limite de RAM fica na LXC (`lxc.cgroup2.memory.max = 512M`).
+    # `mem_limit`/`deploy.resources.limits.memory` falha no boot com exit 128
+    # (`cannot enter cgroupv2 "/sys/fs/cgroup/docker" ... it is in threaded mode`).
     depends_on:
       - crowdsec
 
@@ -66,11 +64,9 @@ services:
       options:
         max-size: "3m"
         max-file: "2"
-    mem_limit: 128M
-    deploy:
-      resources:
-        limits:
-          memory: 128M
+    # Nota LXC Alpine/OpenRC: limite de RAM fica na LXC (`lxc.cgroup2.memory.max = 512M`).
+    # `mem_limit`/`deploy.resources.limits.memory` falha no boot com exit 128
+    # (`cannot enter cgroupv2 "/sys/fs/cgroup/docker" ... it is in threaded mode`).
 
   # ----------------------------------------------------------------------------
   # CrowdSec Web UI: Dashboard visual em tempo real (Alertas, Decisões, Métricas)
@@ -99,11 +95,9 @@ services:
       options:
         max-size: "3m"
         max-file: "2"
-    mem_limit: 128M
-    deploy:
-      resources:
-        limits:
-          memory: 128M
+    # Nota LXC Alpine/OpenRC: limite de RAM fica na LXC (`lxc.cgroup2.memory.max = 512M`).
+    # `mem_limit`/`deploy.resources.limits.memory` falha no boot com exit 128
+    # (`cannot enter cgroupv2 "/sys/fs/cgroup/docker" ... it is in threaded mode`).
     depends_on:
       - crowdsec
 

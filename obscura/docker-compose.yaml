@@ -22,7 +22,7 @@ services:
   obscura-cdp:
     image: docker.io/h4ckf0r0day/obscura:0.3.0
     container_name: obscura-cdp
-    restart: unless-stopped
+    restart: always
     command:
       - serve
       - --host
@@ -40,7 +40,7 @@ services:
   obscura-mcp:
     image: docker.io/h4ckf0r0day/obscura:0.3.0
     container_name: obscura-mcp
-    restart: unless-stopped
+    restart: always
     command:
       - mcp
       - --http

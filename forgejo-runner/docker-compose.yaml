@@ -17,7 +17,7 @@ services:
   forgejo-runner:
     image: data.forgejo.org/forgejo/runner:13
     container_name: forgejo-runner
-    restart: unless-stopped
+    restart: always
     user: "0:0"
     command:
       - forgejo-runner
