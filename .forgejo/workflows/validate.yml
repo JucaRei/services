@@ -10,11 +10,19 @@ jobs:
   validate:
     runs-on: alpine
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Install validation tools
-        run: apk add --no-cache python3 py3-yaml bash
+        run: apk add --no-cache git python3 py3-yaml bash
+
+      - name: Checkout repository
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          git init .
+          git remote add origin "https://juca:${CI_TOKEN}@git.jucalab.duckdns.org/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
 
       - name: Validate YAML files
         run: |
