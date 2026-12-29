@@ -84,3 +84,7 @@ music/bliss-bridge/plugin/plugin.wasm
 
 # Caddy: certificados sincronizados da OCI (nunca commitar chaves)
 caddy/certs/
+
+# Forgejo Secrets and Runtime Data
+forgejo/config/
+forgejo/data/

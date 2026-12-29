@@ -1,0 +1,155 @@
+# ==============================================================================
+# Forgejo + PostgreSQL 17 — Self-Hosted Git, Packages & Actions (Rootless Podman)
+# ==============================================================================
+# Host: LXC ubupodman (Ubuntu 26.04 arm64, unprivileged) no Transpeed (10.10.10.66)
+# - Banco PostgreSQL e configs/chaves SSH: eMMC local (./data e ./config)
+# - Repositorios Git, LFS, Packages e Artifacts: HD2 (/mnt/hd2/services/git, exFAT)
+# ==============================================================================
+
+x-podman:
+  in_pod: false
+
+services:
+  forgejo-db:
+    image: docker.io/library/postgres:17-alpine
+    container_name: forgejo-db
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      POSTGRES_USER: ${POSTGRES_USER:-forgejo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-forgejo}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=50
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - min_wal_size=64MB
+      - -c
+      - jit=off
+      - -c
+      - log_min_duration_statement=1000
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forgejo} -d ${POSTGRES_DB:-forgejo}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - forgejo-net
+
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:17-rootless
+    container_name: forgejo
+    restart: unless-stopped
+    userns_mode: "keep-id:uid=1000,gid=1000"
+    depends_on:
+      forgejo-db:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+
+      # Identidade e modo producao
+      FORGEJO__DEFAULT__APP_NAME: ${FORGEJO_APP_NAME:-JucaLab Git}
+      FORGEJO__DEFAULT__RUN_MODE: prod
+
+      # Banco de dados (PostgreSQL)
+      FORGEJO__database__DB_TYPE: postgres
+      FORGEJO__database__HOST: forgejo-db:5432
+      FORGEJO__database__NAME: ${POSTGRES_DB:-forgejo}
+      FORGEJO__database__USER: ${POSTGRES_USER:-forgejo}
+      FORGEJO__database__PASSWD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      FORGEJO__database__MAX_OPEN_CONNS: 25
+      FORGEJO__database__MAX_IDLE_CONNS: 5
+      FORGEJO__database__CONN_MAX_LIFETIME: 3m
+
+      # Servidor HTTP, SSH embutido (Go) e compressao
+      FORGEJO__server__PROTOCOL: http
+      FORGEJO__server__HTTP_PORT: 3000
+      FORGEJO__server__DOMAIN: ${FORGEJO_DOMAIN:-git.home.lan}
+      FORGEJO__server__ROOT_URL: ${FORGEJO_ROOT_URL:-https://git.home.lan/}
+      FORGEJO__server__SSH_DOMAIN: ${FORGEJO_SSH_DOMAIN:-10.10.10.66}
+      FORGEJO__server__SSH_PORT: ${FORGEJO_SSH_PORT:-2222}
+      FORGEJO__server__SSH_LISTEN_PORT: 2222
+      FORGEJO__server__START_SSH_SERVER: "true"
+      FORGEJO__server__BUILTIN_SSH_SERVER_USER: git
+      FORGEJO__server__ENABLE_GZIP: "true"
+      FORGEJO__server__OFFLINE_MODE: "true"
+      FORGEJO__server__LFS_START_SERVER: "true"
+      FORGEJO__server__LFS_JWT_SECRET: ${FORGEJO_LFS_JWT_SECRET:?FORGEJO_LFS_JWT_SECRET is required}
+
+      # Repositorios e objetos grandes no HD2 (/mnt/hd2/services/git)
+      FORGEJO__repository__ROOT: /mnt/git/repositories
+      FORGEJO__repository__DEFAULT_BRANCH: main
+      FORGEJO__storage__STORAGE_TYPE: local
+      FORGEJO__storage__PATH: /mnt/git/storage
+      FORGEJO__lfs__PATH: /mnt/git/storage/lfs
+      FORGEJO__packages__ENABLED: "true"
+      FORGEJO__actions__ENABLED: "true"
+
+      # Otimizacoes ARM64 / baixa RAM / protecao eMMC
+      FORGEJO__cache__ADAPTER: memory
+      FORGEJO__cache__INTERVAL: 60
+      FORGEJO__cache__ITEM_TTL: 16h
+      FORGEJO__session__PROVIDER: db
+      FORGEJO__indexer__ISSUE_INDEXER_TYPE: db
+      FORGEJO__indexer__REPO_INDEXER_ENABLED: "false"
+      FORGEJO__log__LEVEL: Warn
+      FORGEJO__git__MAX_GIT_DIFF_LINES: 1000
+      FORGEJO__ui__DIFF_PAGING_NUM: 100
+      FORGEJO__cron__ENABLED: "true"
+      FORGEJO__cron__RUN_AT_START: "false"
+      FORGEJO__federation__ENABLED: "false"
+      FORGEJO__metrics__ENABLED: "true"
+
+      # Seguranca e integracao com servicos do homelab
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__security__SECRET_KEY: ${FORGEJO_SECRET_KEY:?FORGEJO_SECRET_KEY is required}
+      FORGEJO__security__INTERNAL_TOKEN: ${FORGEJO_INTERNAL_TOKEN:?FORGEJO_INTERNAL_TOKEN is required}
+      FORGEJO__oauth2__JWT_SECRET: ${FORGEJO_OAUTH2_JWT_SECRET:?FORGEJO_OAUTH2_JWT_SECRET is required}
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__service__REQUIRE_SIGNIN_VIEW: "false"
+      FORGEJO__service__ENABLE_NOTIFY_MAIL: "false"
+      FORGEJO__service__DEFAULT_KEEP_EMAIL_PRIVATE: "true"
+      FORGEJO__service__NO_REPLY_ADDRESS: noreply.home.lan
+      FORGEJO__webhook__ALLOWED_HOST_LIST: private,loopback,*.home.lan
+      FORGEJO__migrations__ALLOW_LOCALNETWORKS: "true"
+    ports:
+      - "${FORGEJO_HTTP_PORT:-3000}:3000"
+      - "${FORGEJO_SSH_PORT:-2222}:2222"
+    volumes:
+      - ./data/forgejo:/var/lib/gitea
+      - ./config:/etc/gitea
+      - ${FORGEJO_GIT_PATH:-/mnt/hd2/services/git}:/mnt/git
+      - /etc/localtime:/etc/localtime:ro
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/healthz | grep -q '\"status\":\"pass\"' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    networks:
+      - forgejo-net
+
+networks:
+  forgejo-net:
+    driver: bridge

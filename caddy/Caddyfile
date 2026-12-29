@@ -224,6 +224,18 @@ emulatorjs.home.lan {
     tls internal
 }
 
+# Forgejo (Git, Packages, LFS & Actions no LXC ubupodman do Transpeed; DNAT :3000 -> 10.0.3.22:3000)
+git.home.lan, forgejo.home.lan {
+    import crowdsec_protect
+    request_body {
+        max_size 0
+    }
+    reverse_proxy 10.10.10.66:3000 {
+        flush_interval -1
+    }
+    tls internal
+}
+
 # ------------------------------------------------------------------------------
 # 3. SPLIT DNS: SERVIÇOS PÚBLICOS (*.jucalab.duckdns.org)
 # Na LAN/Wi-Fi o Technitium resolve estes nomes para 10.10.10.27 (este Caddy),
