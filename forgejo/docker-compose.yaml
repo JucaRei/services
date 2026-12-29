@@ -142,7 +142,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
     mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/healthz | grep -q '\"status\":\"pass\"' || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/healthz | grep -Eq '\"status\"[[:space:]]*:[[:space:]]*\"pass\"' || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 5
