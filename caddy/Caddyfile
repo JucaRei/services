@@ -244,7 +244,7 @@ git.home.lan, forgejo.home.lan {
 # ------------------------------------------------------------------------------
 
 # HTTP -> HTTPS (auto_https disable_redirects está ativo globalmente)
-http://music.jucalab.duckdns.org, http://navidrome.jucalab.duckdns.org, http://jellyfin.jucalab.duckdns.org, http://attic.jucalab.duckdns.org, http://beszel.jucalab.duckdns.org, http://transmission.jucalab.duckdns.org {
+http://music.jucalab.duckdns.org, http://navidrome.jucalab.duckdns.org, http://jellyfin.jucalab.duckdns.org, http://attic.jucalab.duckdns.org, http://beszel.jucalab.duckdns.org, http://transmission.jucalab.duckdns.org, http://git.jucalab.duckdns.org, http://forgejo.jucalab.duckdns.org {
     import crowdsec_protect
     redir https://{host}{uri} permanent
 }
@@ -292,6 +292,18 @@ https://transmission.jucalab.duckdns.org {
     import crowdsec_protect
     import jucalab_tls
     reverse_proxy 10.10.10.140:7777
+}
+
+# Forgejo (Git, Packages, LFS & Actions): pushes/LFS/packages grandes, sem limite de corpo
+https://git.jucalab.duckdns.org, https://forgejo.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    request_body {
+        max_size 0
+    }
+    reverse_proxy 10.10.10.66:3000 {
+        flush_interval -1
+    }
 }
 
 # ------------------------------------------------------------------------------

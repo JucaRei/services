@@ -19,3 +19,12 @@ bind_addr = "0.0.0.0:8096"
 [server.services.transmission]
 type = "tcp"
 bind_addr = "0.0.0.0:9091"
+
+[server.services.forgejo]
+type = "tcp"
+bind_addr = "0.0.0.0:8100"
+
+# Opcional: Git via SSH externo (também exige expor 2222:2222 no compose, VCN e iptables da OCI)
+# [server.services.forgejo_ssh]
+# type = "tcp"
+# bind_addr = "0.0.0.0:2222"

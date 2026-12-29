@@ -106,3 +106,41 @@ podman exec forgejo-db pg_dump -U forgejo -d forgejo -Fc > /mnt/hd2/Backups/forg
 ```
 
 Os repositórios já residem diretamente em `/mnt/hd2/services/git/repositories`.
+
+---
+
+## 5. Acesso Externo (Rathole + OCI Nginx + Split DNS)
+
+O Forgejo está preparado para ser exposto em `https://git.jucalab.duckdns.org` (e alias `https://forgejo.jucalab.duckdns.org`) via túnel **Rathole** (porta interna `8100` no `rathole-server`), com **Split DNS** no Caddy (`10.10.10.27`) para evitar hairpin na LAN.
+
+### Checklist de ativação nos hosts (arquivos fora do Git)
+
+1. **`oracle-gateway/server.toml` (VPS OCI):**
+   ```toml
+   [server.services.forgejo]
+   type = "tcp"
+   bind_addr = "0.0.0.0:8100"
+   ```
+   Aplique `nginx/default.conf` atualizado, reinicie `rathole-server` e recarregue o Nginx (`nginx -s reload`).
+
+2. **`rathole/client/client.toml` (homelab / NanoPi):**
+   ```toml
+   [client.services.forgejo]
+   type = "tcp"
+   local_addr = "10.10.10.66:3000"
+   ```
+   Reinicie o `rathole-client`.
+
+3. **Technitium (`dns01`/`dns03`) — Split DNS:**
+   Aponte os registros `A` de `git.jucalab.duckdns.org` e `forgejo.jucalab.duckdns.org` para `10.10.10.27` (e aplique o `caddy/Caddyfile` atualizado com `caddy validate` + `caddy reload`).
+
+4. **`.env` do Forgejo (na `ubupodman`):**
+   Se quiser que URLs de clone HTTP, cookies e links de e-mail/OAuth2 usem o domínio público:
+   ```env
+   FORGEJO_DOMAIN=git.jucalab.duckdns.org
+   FORGEJO_ROOT_URL=https://git.jucalab.duckdns.org/
+   ```
+   > **Segurança:** o compose está configurado com `FORGEJO__service__DISABLE_REGISTRATION=true` e `FORGEJO__service__REQUIRE_SIGNIN_VIEW=true` — mesmo repositórios públicos exigem login para visualização/clone.
+
+5. **Git via SSH externo (opcional):**
+   O acesso acima expõe **Web UI / API / Git HTTPS / LFS / Packages**. Para também expor SSH (`:2222`) fora da LAN, será necessário descomentar `[*.services.forgejo_ssh]` no `server.toml` e `client.toml`, publicar `"2222:2222"` no `rathole-server` em `oracle-gateway/docker-compose.yaml` e liberar TCP `2222` na Security List da VCN e no `iptables` da OCI.

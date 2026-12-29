@@ -32,3 +32,13 @@ local_addr = "10.10.10.139:3545"
 [client.services.transmission]
 type = "tcp"
 local_addr = "10.10.10.140:7777"
+
+# 3. Forgejo (Git, Packages, LFS & Actions no Transpeed / ubupodman)
+[client.services.forgejo]
+type = "tcp"
+local_addr = "10.10.10.66:3000"
+
+# Opcional: Git via SSH externo
+# [client.services.forgejo_ssh]
+# type = "tcp"
+# local_addr = "10.10.10.66:2222"
