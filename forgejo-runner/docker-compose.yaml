@@ -1,0 +1,38 @@
+# ==============================================================================
+# Forgejo Runner — CI/CD Actions (Podman Socket, x86_64)
+# ==============================================================================
+# Host: server.pve.lan (10.10.10.230, LXC unprivileged x86_64)
+# Escopo: usuario juca no Forgejo (https://git.jucalab.duckdns.org)
+# Labels: homelab-x64, ubuntu-latest, docker
+#
+# Requer o socket rootful do Podman ativo no host (/run/podman/podman.sock).
+# Nota OpenRC/LXC: sem mem_limit (controller memory nao delegado no subtree)
+# e com x-podman.in_pod: false.
+# ==============================================================================
+
+x-podman:
+  in_pod: false
+
+services:
+  forgejo-runner:
+    image: data.forgejo.org/forgejo/runner:13
+    container_name: forgejo-runner
+    restart: unless-stopped
+    user: "0:0"
+    command:
+      - forgejo-runner
+      - daemon
+      - --config
+      - /data/config.yaml
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      DOCKER_HOST: unix:///run/podman/podman.sock
+    volumes:
+      - ./data:/data
+      - /run/podman/podman.sock:/run/podman/podman.sock
+    networks:
+      - runner-net
+
+networks:
+  runner-net:
+    driver: bridge

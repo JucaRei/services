@@ -88,3 +88,4 @@ caddy/certs/
 # Forgejo Secrets and Runtime Data
 forgejo/config/
 forgejo/data/
+forgejo-runner/data/

@@ -1,0 +1,37 @@
+# Configuração do Forgejo Runner (Podman Socket no server.pve.lan)
+log:
+  level: info
+
+runner:
+  file: /data/.runner
+  capacity: 2
+  env_file: .env
+  timeout: 1h
+  shutdown_timeout: 30s
+  insecure: false
+  fetch_timeout: 5s
+  fetch_interval: 5s
+  report_interval: 2s
+  labels:
+    - "homelab-x64:docker://node:22-bookworm-slim"
+    - "ubuntu-latest:docker://catthehacker/ubuntu:act-latest"
+    - "alpine:docker://alpine:3.21"
+
+cache:
+  enabled: true
+  dir: /data/cache
+  host: ""
+  port: 0
+
+container:
+  network: ""
+  enable_ipv6: false
+  privileged: false
+  options: ""
+  valid_volumes: []
+  docker_host: "unix:///run/podman/podman.sock"
+  force_pull: false
+  force_rebuild: false
+
+host:
+  workdir_parent: /data/host-workdir
