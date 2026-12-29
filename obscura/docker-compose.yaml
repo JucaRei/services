@@ -1,0 +1,55 @@
+# ==============================================================================
+# Obscura — Navegador Headless em Rust para Agentes de IA (Podman)
+# ==============================================================================
+# Host: server.pve.lan (10.10.10.230, LXC unprivileged x86_64)
+# Somente rede local (NÃO expor no Rathole/OCI/Caddy).
+#
+# Dois serviços leves a partir da mesma imagem distroless (uid 65532):
+#   - obscura-cdp  (ws://10.10.10.230:9222)       — Chrome DevTools Protocol (Playwright/Puppeteer)
+#   - obscura-mcp  (http://10.10.10.230:9223/mcp) — Model Context Protocol (Streamable HTTP)
+#
+# Motivo de rodar em Podman rootful dentro da LXC server.pve.lan:
+#   A LXC já é unprivileged (0..65535 -> 100000..165535 no host Proxmox).
+#   O usuário rootless juca tem subuid 10000:55536 e não consegue alocar o uid
+#   65532 da imagem distroless/cc:nonroot. Via rootful dentro da LXC, o uid
+#   65532 funciona nativamente (e continua mapeado como unprivileged no host).
+# ==============================================================================
+
+x-podman:
+  in_pod: false
+
+services:
+  obscura-cdp:
+    image: docker.io/h4ckf0r0day/obscura:0.3.0
+    container_name: obscura-cdp
+    restart: unless-stopped
+    command:
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "9222"
+      - --max-connections
+      - "32"
+      - --allow-private-network
+    environment:
+      OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN:?OBSCURA_CDP_TOKEN is required}
+    ports:
+      - "${OBSCURA_BIND_IP:-10.10.10.230}:9222:9222"
+
+  obscura-mcp:
+    image: docker.io/h4ckf0r0day/obscura:0.3.0
+    container_name: obscura-mcp
+    restart: unless-stopped
+    command:
+      - mcp
+      - --http
+      - --host
+      - 0.0.0.0
+      - --port
+      - "9223"
+      - --allow-private-network
+    environment:
+      OBSCURA_MCP_TOKEN: ${OBSCURA_MCP_TOKEN:?OBSCURA_MCP_TOKEN is required}
+    ports:
+      - "${OBSCURA_BIND_IP:-10.10.10.230}:9223:9223"
