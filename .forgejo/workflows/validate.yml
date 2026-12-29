@@ -1,0 +1,48 @@
+name: Validate Homelab Services
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: alpine
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install validation tools
+        run: apk add --no-cache python3 py3-yaml bash
+
+      - name: Validate YAML files
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys, yaml
+          errors = 0
+          for p in sorted(pathlib.Path(".").rglob("*.y*ml")):
+              if any(part.startswith(".git") for part in p.parts):
+                  continue
+              try:
+                  with p.open("r", encoding="utf-8") as f:
+                      list(yaml.safe_load_all(f))
+              except Exception as e:
+                  print(f"INVALID YAML: {p}: {e}")
+                  errors += 1
+          if errors:
+              sys.exit(1)
+          print("All YAML files are valid.")
+          EOF
+
+      - name: Check shell script syntax
+        run: |
+          errors=0
+          for f in $(find . -name '*.sh' -not -path './.git/*'); do
+            if head -n1 "$f" | grep -q 'bash'; then
+              bash -n "$f" || { echo "INVALID BASH: $f"; errors=$((errors+1)); }
+            else
+              sh -n "$f" || { echo "INVALID SH: $f"; errors=$((errors+1)); }
+            fi
+          done
+          test "$errors" -eq 0 && echo "All shell scripts passed syntax check."
