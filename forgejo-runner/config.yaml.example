@@ -17,7 +17,7 @@ runner:
     - "homelab-x64:docker://node:22-bookworm-slim"
     - "ubuntu-latest:docker://catthehacker/ubuntu:act-latest"
     - "alpine:docker://alpine:3.21"
-    - "nix:docker://nixos/nix:latest"
+    - "nix:docker://nixos/nix:2.34.9"
 
 cache:
   enabled: true
