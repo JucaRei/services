@@ -1,156 +1,366 @@
+
 config dnsmasq
-        option domainneeded '1'
-        option boguspriv '1'
-        option localise_queries '1'
-        # option rebind_protection '0'
-        option rebind_protection '1'    # Ativar proteção contra rebind (segurança)
-        option local '/home.lan/'
-        option domain 'home.lan'
-        option expandhosts '1'
-        option authoritative '1'
-        option noresolv '1'
-        option localservice '1'         # Aceita consultas apenas das sub-redes locais conectadas
-        list notinterface 'wan'         # Não escuta na interface de internet pública WAN
-        list notinterface 'wan6'        # Não escuta na interface de internet pública WAN6
-        option strict_order '1'         # Consulta servidores na ordem estrita (primário antes do secundário)
-        list server '10.10.10.25'
-        list server '10.10.10.29'
-        list server '8.8.8.8'
-        list server '1.1.1.1'
-        list server '/cache.nixos.org/8.8.8.8'
-        list server '/cache.nixos.org/1.1.1.1'
-        option cachesize '1000'
-        option dnssec '0'               # Desativado no dnsmasq (Unbound e Technitium já validam DNSSEC)
-        option ednspacket_max '1232'
+	option domainneeded '1'
+	option localise_queries '1'
+	option rebind_protection '1'
+	option local '/home.lan/'
+	option domain 'home.lan'
+	option expandhosts '1'
+	option authoritative '1'
+	option noresolv '1'
+	option cachesize '1000'
+	option ednspacket_max '1232'
+	option localservice '1'
+	list server '10.10.10.25'
+	list server '/cache.nixos.org/9.9.9.9'
+	list server '/cache.nixos.org/1.1.1.1'
+	list server '/cache.nixos.org/8.8.8.8'
+	list server '/debian.org/9.9.9.9'
+	list server '/debian.org/1.1.1.1'
+	list server '/debian.org/8.8.8.8'
+	list server '/deb.debian.org/9.9.9.9'
+	list server '/deb.debian.org/1.1.1.1'
+	list server '/deb.debian.org/8.8.8.8'
+	list server '/auth1.tim.com.br/9.9.9.9'
+	list server '/auth1.tim.com.br/1.1.1.1'
+	list server '/meutim.tim.com.br/9.9.9.9'
+	list server '/meutim.tim.com.br/1.1.1.1'
+	list server '/meutim-aks.timbrasil.com.br/9.9.9.9'
+	list server '/meutim-aks.timbrasil.com.br/1.1.1.1'
+	list server '/enel.com.br/9.9.9.9'
+	list server '/serasa.com.br/9.9.9.9'
+	list server '/accounts.x.ai/9.9.9.9'
+	list server '/images.linuxcontainers.org/9.9.9.9'
+	list server '/linuxcontainers.org/9.9.9.9'
+	list server '/sfo3lxdmirror01.do.letsbuildthe.cloud/9.9.9.9'
+	list server '/home.lan/10.10.10.25'
+	list server '/cloud.local/10.10.10.25'
+	list server '10.10.10.29'
+	list server '/home.lan/10.10.10.29'
+	list server '/cloud.local/10.10.10.29'
+	list server '/jucalab.duckdns.org/10.10.10.25'
+	list server '/jucalab.duckdns.org/10.10.10.29'
+	option strict_order '1'
+	list rebind_domain 'home.lan'
+	list rebind_domain 'cloud.local'
+	list rebind_domain 'jucalab.duckdns.org'
+	list notinterface 'wan'
+	list notinterface 'wan6'
+	list notinterface 'modem'
 
 config dhcp 'lan'
-        option interface 'lan'
-        option start '100'
-        option limit '150'
-        option leasetime '12h'
-        option dhcpv4 'server'
-        option dhcpv6 'server'
-        option ra 'server'
-        list ra_flags 'managed-config'
-        list ra_flags 'other-config'
-        option dns_service '0'          # Não anuncia DNS via IPv6 RDNSS (obriga uso do Technitium IPv4)
-        list dhcp_option '6,10.10.10.25,10.10.10.29'
+	option interface 'lan'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+	option dhcpv4 'server'
+	list dhcp_option '6,10.10.10.25,10.10.10.29'
+	option dns_service '0'
+	option ra 'server'
+	option ra_slaac '1'
+	option dhcpv6 'server'
+	option ra_dns '1'
+	list ra_flags 'managed-config'
+	list ra_flags 'other-config'
+	list dns 'fd64:7733:232f::1'
 
 config dhcp 'wan'
-        option interface 'wan'
-        option ignore '1'
+	option interface 'wan'
+	option ignore '1'
 
 config odhcpd 'odhcpd'
-        option maindhcp '0'
-        option leasefile '/tmp/hosts/odhcpd'
-        option leasetrigger '/usr/sbin/odhcpd-update'
-        option loglevel '4'
+	option maindhcp '0'
+	option leasefile '/tmp/hosts/odhcpd'
+	option leasetrigger '/usr/sbin/odhcpd-update'
+	option loglevel '4'
 
 config host
-        option name 'soyoz'
-        option ip '10.10.10.5'
-        option leasetime '12h'
-        list tag 'server'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        list mac 'XX:XX:XX:XX:XX:XX'
+	option name 'soyoz'
+	option ip '10.10.10.5'
+	option leasetime '12h'
+	list tag 'server'
+	list mac 'E0:51:D8:13:77:B5'
+	list mac 'c8:8a:d8:c9:76:b5'
 
 config host
-        option name 'docker'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.140'
-        option leasetime '12h'
-        list tag 'proxmox-lxc'
+	option name 'docker'
+	list mac 'BC:24:11:B0:F6:23'
+	option ip '10.10.10.140'
+	option leasetime '12h'
+	list tag 'proxmox-lxc'
 
 config host
-        option name 'video'
-        option ip '10.10.10.120'
-        option leasetime '12h'
-        list tag 'proxmox-lxc'
-        list mac 'XX:XX:XX:XX:XX:XX'
+	option name 'video'
+	option ip '10.10.10.120'
+	option leasetime '12h'
+	list tag 'proxmox-lxc'
+	list mac 'bc:24:11:ef:89:ad'
 
 config host
-        option name 'nitro'
-        option ip '10.10.10.2'
-        option leasetime '12h'
-        list tag 'pc'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        list mac 'XX:XX:XX:XX:XX:XX'
+	option name 'nitro'
+	option ip '10.10.10.2'
+	option leasetime '12h'
+	list tag 'pc'
+	list mac '7C:8A:E1:D8:AA:D3'
 
 config host
-        option name 'Chromecast'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.100'
-        option leasetime '12h'
-        list tag 'Tv'
+	option name 'Chromecast'
+	list mac '6C:AD:F8:FF:C2:D0'
+	option ip '10.10.10.100'
+	option leasetime '12h'
+	list tag 'tv'
 
 config host
-        option name 'Shacenter-DNS-325'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.10'
-        option leasetime '12h'
-        list tag 'server'
+	option name 'Shacenter-DNS-325'
+	list mac 'CC:B2:55:59:75:C5'
+	option ip '10.10.10.10'
+	option leasetime '12h'
+	list tag 'server'
 
 config host
-        option name 'lafrite'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.20'
-        option leasetime '3h'
-        list tag 'server'
+	option name 'lafrite'
+	list mac '1A:A0:B9:60:C8:AC'
+	option ip '10.10.10.20'
+	option leasetime '3h'
+	list tag 'iot'
 
 config host
-        option name 'Asus-Cozinha'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.30'
-        option leasetime '12h'
-        list tag 'internet'
+	option name 'Asus-Cozinha'
+	list mac '70:4D:7B:D6:A4:90'
+	list mac '70:4D:7B:D6:A4:94'
+	option ip '10.10.10.30'
+	option leasetime '12h'
+	list tag 'internet'
 
 config host
-        option name 'Iphone-Mae'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.41'
-        option leasetime '12h'
-        list tag 'cel'
+	option name 'Iphone-Mae'
+	list mac 'BE:CE:62:1F:8B:EF'
+	option ip '10.10.10.41'
+	option leasetime '12h'
+	list tag 'cel'
 
 config host
-        option name 'Galaxy-Note8'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.42'
-        option leasetime '12h'
-        list tag 'cel'
+	option name 'FireTv-Sala'
+	list mac 'EC:2B:EB:3D:EA:59'
+	option ip '10.10.10.50'
+	option leasetime '3h'
+	list tag 'tv'
 
 config host
-        option name 'FireTv-Sala'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.50'
-        option leasetime '3h'
-        list tag 'Tv'
+	option name 'dns01-lxc'
+	list mac '00:16:3e:52:9f:34'
+	option ip '10.10.10.25'
+	option leasetime '3h'
+	list tag 'local-lxc'
 
 config host
-        option name 'dns01'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.25'
-        option leasetime '3h'
-        list tag 'server'
-        list tag 'lxc'
+	option name 'dns02'
+	list mac '00:16:3e:99:da:7d'
+	option ip '10.10.10.26'
+	list tag 'local-lxc'
 
 config host
-        option name 'dns02'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.26'
-        list tag 'server'
-        list tag 'lxc'
+	option name 'unbound'
+	list mac '00:16:3e:f8:da:b0'
+	option ip '10.10.10.53'
+	option leasetime '12h'
+	list tag 'local-lxc'
 
 config host
-        option name 'unbound'
-        list mac 'XX:XX:XX:XX:XX:XX'
-        option ip '10.10.10.53'
-        option leasetime '12h'
-        list tag 'server'
-        list tag 'lxc'
+	option name 'media'
+	list mac '00:16:3e:9c:47:9d'
+	option ip '10.10.10.14'
+	option leasetime '3h'
+	list tag 'local-lxc'
 
 config host
-        option name 'harden'
-        option ip '10.10.10.27'
-        option leasetime '12h'
-        list tag 'server'
-        list tag 'lxc'
+	option name 'jelly'
+	list mac 'BC:24:11:4F:F8:A4'
+	option ip '10.10.10.122'
+	option leasetime '3h'
+	list tag 'pve'
+
+config host
+	option name 'dietpi'
+	list mac 'BC:24:11:33:B8:CF'
+	option ip '10.10.10.130'
+	option leasetime '3h'
+	list tag 'pve'
+
+config host
+	option name 'lab'
+	list mac 'BC:24:11:5C:FF:14'
+	option ip '10.10.10.132'
+	list tag 'pve'
+
+config host
+	option name 'lab2'
+	list mac 'BC:24:11:19:C5:F1'
+	option ip '10.10.10.133'
+	list tag 'pve'
+
+config host
+	option name 'lab3'
+	list mac 'BC:24:11:CD:EA:B2'
+	option ip '10.10.10.134'
+	list tag 'pve'
+
+config host
+	option name 'virtualvm'
+	list mac 'BC:24:11:F8:A4:E2'
+	option ip '10.10.10.112'
+	option leasetime '3h'
+
+config host
+	option name 'transpeed'
+	option ip '10.10.10.66'
+	option leasetime '12h'
+	list tag 'tv'
+	list mac '70:88:4A:BC:91:36'
+	list mac '88:30:8A:4D:AE:A2'
+	list mac '02:00:8e:b2:62:09'
+
+config host
+	option name 'fedoravm'
+	option ip '10.10.10.115'
+	option leasetime '12h'
+	list mac 'BC:24:11:37:95:F1'
+
+config domain
+	option name 'sharecenter'
+	option ip '10.10.10.10'
+
+config host
+	option name 'harden'
+	list mac '00:16:3E:0D:C8:13'
+	option ip '10.10.10.27'
+	option leasetime '3h'
+	list tag 'local-lxc'
+
+config domain
+	option name 'soyoz'
+	option ip '10.10.10.5'
+
+config host
+	option name 'fedoravm-testing'
+	list mac 'BC:24:11:D5:9B:E0'
+	option ip '10.10.10.114'
+	option leasetime '12h'
+	option instance 'cfg01411c'
+	list tag 'pve'
+
+config host
+	option name 'nixos'
+	option ip '10.10.10.221'
+	option leasetime '3h'
+	option instance 'cfg01411c'
+	list mac 'BC:24:11:D3:07:FD'
+
+config host
+	option name 'rocinante'
+	list mac '00:1F:5B:C1:94:BA'
+	option ip '10.10.10.121'
+	option leasetime '3h'
+
+config host
+	option name 'dongle'
+	list mac '50:3E:AA:D0:53:CC'
+	option ip '10.10.10.123'
+	option leasetime '12h'
+
+config host
+	option name 'Cudy'
+	list mac '80:af:ca:7f:5b:57'
+	option ip '10.10.10.45'
+	option leasetime '3h'
+
+config host
+	option name 'eveng'
+	list mac 'BC:24:11:77:76:8F'
+	option ip '10.10.10.222'
+	option leasetime '12h'
+	list tag 'pve'
+
+config host
+	option name 'virtual'
+	list mac 'BC:24:11:D5:61:39'
+	option ip '10.10.10.233'
+	option leasetime '12h'
+
+config host
+	option name 'rdesk'
+	list mac '00:16:3e:de:de:01'
+	option ip '10.10.10.71'
+	option leasetime '12h'
+	list tag 'local-lxc'
+
+config host
+	option name 'helper'
+	list mac '00:16:3e:1e:38:e1'
+	option ip '10.10.10.135'
+	option leasetime '12h'
+	list tag 'local-lxc'
+
+config host
+	option name 'Firetv-2Gen-4k'
+	list mac '20:BE:B8:E7:51:71'
+	option ip '10.10.10.49'
+	option leasetime '12h'
+	option instance 'cfg01411c'
+
+config dhcp 'guest'
+	option interface 'guest'
+	option start '100'
+	option limit '50'
+	option leasetime '12h'
+	list dhcp_option '6,1.1.1.1,8.8.8.8'
+	list dhcp_option '15,guest.lan'
+	option ra 'disabled'
+	option dhcpv6 'disabled'
+	option ndp 'disabled'
+
+config host
+	option name 'monitor'
+	list mac '00:16:3e:5f:ef:ea'
+	option ip '10.10.10.28'
+	option leasetime '12h'
+	option instance 'cfg01411c'
+	list tag 'local-lxc'
+
+config host
+	option name 'cel-mae'
+	list mac 'C6:E3:6E:8A:94:41'
+	option ip '10.10.10.91'
+	option leasetime '3h'
+
+config host
+	option name 'note8'
+	list mac '04:D6:AA:38:D7:8A'
+	option ip '10.10.10.92'
+	option leasetime '3h'
+
+config host
+	option name 'netutils'
+	list mac '00:16:3e:88:ad:3e'
+	option ip '10.10.10.24'
+	option leasetime '12h'
+	list tag 'local-lxc'
+
+config host
+	option name 'vpn'
+	list mac '00:16:3e:43:25:c7'
+	option ip '10.10.10.23'
+	option leasetime '3h'
+	list tag 'local-lxc'
+
+config host
+	option name 'nitro-wifi'
+	option ip '10.10.10.3'
+	option leasetime '12h'
+	list tag 'pc'
+	list mac '80:32:53:97:77:8C'
+	list mac 'DE:AD:40:16:6C:AC'
+	list mac 'FE:12:B8:C3:59:D1'
+	list mac 'E6:70:B1:1C:69:30'
+	list mac '6A:71:1F:1E:5B:D8'
+

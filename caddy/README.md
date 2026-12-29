@@ -28,6 +28,8 @@ caddy/
 ├── .env                    # Chaves de API (CROWDSEC_API_KEY, CROWDSEC_UI_PASSWORD)
 ├── Caddyfile               # Configuração do proxy e rotas (inclui crowdsec.home.lan e attic.home.lan)
 ├── acquis.yaml             # Mapeamento de logs para o CrowdSec (Caddy, host e Syslog OpenWrt)
+├── scripts/                # Utilitários do harden (sync de cert OCI, fix cgroup v2)
+├── certs/jucalab/          # Wildcard *.jucalab.duckdns.org sincronizado da OCI (não versionado)
 ├── data/                   # Certificados SSL / TLS do Caddy
 ├── config/                 # Estado interno do Caddy
 └── crowdsec/
@@ -83,6 +85,45 @@ docker compose restart caddy
 docker compose logs -f caddy
 ```
 Deverá exibir `crowdsec: successfully connected to LAPI`.
+
+---
+
+## 🌐 Split DNS e TLS Wildcard (`*.jucalab.duckdns.org`)
+
+Na LAN/Wi-Fi, o Technitium (`dns01`/`dns03`) resolve os nomes públicos para `10.10.10.27`; o Caddy local termina TLS com o **wildcard Let's Encrypt** e faz `reverse_proxy` direto nos serviços (`10.10.10.66`, `10.10.10.139`, `10.10.10.28`, `10.10.10.140`), sem passar pela OCI/Rathole. Externamente o DNS público continua apontando para a OCI (`155.181.176.184`); o registro raiz `@` na zona interna também aponta para a OCI para não quebrar o `rathole-client`.
+
+- **Certificado:** emitido/renovado na OCI (Certbot DNS-01 DuckDNS) e sincronizado pelo `scripts/sync-cert-from-oci.sh` (cron semanal do root no `harden`, domingo 04:20). O script compara SHA-256, instala em `certs/jucalab/` (`privkey.pem` 600), valida com `caddy validate` e faz `caddy reload` somente quando muda.
+- **Montagem:** `./certs/jucalab:/etc/caddy/certs/jucalab:ro` no `docker-compose.yaml`; snippet `(jucalab_tls)` no `Caddyfile`.
+- **Tuning:** `flush_interval -1` em música/Jellyfin/Beszel (streaming/SSE); Attic com `request_body { max_size 0 }` (sem limite de corpo) e sem rate-limit; redirecionamentos HTTP → HTTPS explícitos (301), pois `auto_https disable_redirects` é global.
+- **CrowdSec:** `crowdsecurity/whitelists` (parser `s02-enrich`) já cobre RFC1918 (`10.0.0.0/8`), então a LAN não sofre auto-ban.
+- **Chave SSH do sync:** `/root/.ssh/id_ed25519_caddy_cert_sync` no `harden` (autorizada em `~ubuntu/.ssh/authorized_keys` na OCI; backup `authorized_keys.bak.pre-splitdns`).
+
+Validação rápida (no `harden`):
+
+```bash
+cd /home/juca/workspace/services/caddy
+docker exec caddy-proxy caddy validate --config /etc/caddy/Caddyfile
+/home/juca/workspace/services/caddy/scripts/sync-cert-from-oci.sh
+curl -sSI --resolve music.jucalab.duckdns.org:443:10.10.10.27 https://music.jucalab.duckdns.org/
+```
+
+> [!IMPORTANT]
+> O `Caddyfile` é um bind-mount de arquivo único no container. Edite-o preservando o inode (`cat novo > Caddyfile`, como nos procedimentos) e aplique com `caddy validate` + `caddy reload`; se o inode mudar, recrie o container. Ao adicionar/alterar volumes no compose é necessário recriar o `caddy-proxy`.
+
+### Correção de cgroup v2 no `harden` (Docker + OpenRC em LXC)
+
+Ao recriar container com `mem_limit`, o runc pode falhar com `cannot enter cgroupv2 "/sys/fs/cgroup/docker" with domain controllers -- it is in threaded mode`. Causa: OpenRC no Alpine/LXC deixa PID 1/serviços no cgroup raiz e habilita controladores threaded (`cpuset/cpu/pids`), marcando o raiz como `domain threaded` e bloqueando `memory/io`.
+
+Correção persistente aplicada no `harden`:
+- `/usr/local/sbin/cgroup2-nesting-fix.sh` (cópia em `scripts/cgroup2-nesting-fix.sh`): esvazia o cgroup raiz movendo processos para `/init` e delega todos os controladores.
+- Chamada no início de `start()` de `/etc/init.d/cgroups` (backup `cgroups.bak.pre-splitdns`).
+
+Verificação:
+
+```bash
+lxc-attach -n harden -- sh -lc 'cat /sys/fs/cgroup/cgroup.type; cat /sys/fs/cgroup/cgroup.subtree_control'
+# domain / cpuset cpu io memory pids
+```
 
 ---
 

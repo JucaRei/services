@@ -22,6 +22,7 @@ services:
       - CROWDSEC_API_KEY=${CROWDSEC_API_KEY}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs/jucalab:/etc/caddy/certs/jucalab:ro
       - ./data:/data
       - ./config:/config
       # Logs em RAM (tmpfs) para preservar vida útil do eMMC e não ocupar disco:

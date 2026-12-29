@@ -81,3 +81,6 @@ music/bliss-bridge/plugin/*.wasm
 music/bliss-bridge/plugin/*.ndp
 music/bliss-bridge/plugin/plugin.wasm
 **/__pycache__/
+
+# Caddy: certificados sincronizados da OCI (nunca commitar chaves)
+caddy/certs/

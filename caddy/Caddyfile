@@ -65,6 +65,15 @@
 }
 
 # ------------------------------------------------------------------------------
+# SNIPPET: TLS WILDCARD PÚBLICO (*.jucalab.duckdns.org)
+# Certificado Let's Encrypt emitido/renovado na OCI (Certbot DNS-01 DuckDNS)
+# e sincronizado periodicamente para /home/juca/workspace/services/caddy/certs/jucalab.
+# ------------------------------------------------------------------------------
+(jucalab_tls) {
+    tls /etc/caddy/certs/jucalab/fullchain.pem /etc/caddy/certs/jucalab/privkey.pem
+}
+
+# ------------------------------------------------------------------------------
 # 1. ACESSO LOCAL / TESTE DIRETO POR IP (Sem HTTPS)
 # ------------------------------------------------------------------------------
 :80 {
@@ -202,8 +211,79 @@ explo.home.lan {
     tls internal
 }
 
+slskd.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.230:5030
+    tls internal
+}
+
+# EmulatorJS (Retro Station no LXC emulatorjs do Transpeed; DNAT :8080 -> 10.0.3.50:80)
+emulatorjs.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.66:8080
+    tls internal
+}
+
 # ------------------------------------------------------------------------------
-# 3. ACESSO EXTERNO SEGURO (HTTPS Automático via Let's Encrypt / Domínio Público)
+# 3. SPLIT DNS: SERVIÇOS PÚBLICOS (*.jucalab.duckdns.org)
+# Na LAN/Wi-Fi o Technitium resolve estes nomes para 10.10.10.27 (este Caddy),
+# evitando o hairpin pela OCI. Externamente continuam indo para a OCI/Rathole.
+# TLS usa o wildcard Let's Encrypt sincronizado da OCI (snippet jucalab_tls).
+# ------------------------------------------------------------------------------
+
+# HTTP -> HTTPS (auto_https disable_redirects está ativo globalmente)
+http://music.jucalab.duckdns.org, http://navidrome.jucalab.duckdns.org, http://jellyfin.jucalab.duckdns.org, http://attic.jucalab.duckdns.org, http://beszel.jucalab.duckdns.org, http://transmission.jucalab.duckdns.org {
+    import crowdsec_protect
+    redir https://{host}{uri} permanent
+}
+
+# Música (Octo-Fiesta/Navidrome): áudio contínuo + capas e sync paralelos
+https://music.jucalab.duckdns.org, https://navidrome.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    reverse_proxy 10.10.10.66:8099 {
+        flush_interval -1
+    }
+}
+
+# Jellyfin: streaming de vídeo/HLS + WebSockets
+https://jellyfin.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    reverse_proxy 10.10.10.139:3545 {
+        flush_interval -1
+    }
+}
+
+# Beszel: SSE em /api/realtime sem buffering
+https://beszel.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    reverse_proxy 10.10.10.28:8090 {
+        flush_interval -1
+    }
+}
+
+# Attic (cache binário Nix): NARs grandes em paralelo, sem limite de corpo
+https://attic.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    # max_size 0 = sem limite (Caddy ignora o limite quando MaxSize <= 0)
+    request_body {
+        max_size 0
+    }
+    reverse_proxy 10.10.10.66:4561
+}
+
+# Transmission: Web UI + RPC
+https://transmission.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    reverse_proxy 10.10.10.140:7777
+}
+
+# ------------------------------------------------------------------------------
+# 4. ACESSO EXTERNO SEGURO (HTTPS Automático via Let's Encrypt / Domínio Público)
 # ------------------------------------------------------------------------------
 # jellyfin.meudominio.com.br {
 #     import crowdsec_protect
