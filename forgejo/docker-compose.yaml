@@ -91,7 +91,7 @@ services:
       FORGEJO__server__SSH_LISTEN_PORT: 2222
       FORGEJO__server__START_SSH_SERVER: "true"
       FORGEJO__server__BUILTIN_SSH_SERVER_USER: git
-      FORGEJO__server__ENABLE_GZIP: "true"
+      FORGEJO__server__ENABLE_GZIP: "false"
       FORGEJO__server__OFFLINE_MODE: "true"
       FORGEJO__server__LFS_START_SERVER: "true"
       FORGEJO__server__LFS_JWT_SECRET: ${FORGEJO_LFS_JWT_SECRET:?FORGEJO_LFS_JWT_SECRET is required}
