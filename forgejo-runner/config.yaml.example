@@ -26,7 +26,8 @@ cache:
   port: 0
 
 container:
-  network: ""
+  # "host" evita stall de pacotes grandes na bridge WORKFLOW-* (netavark/aardvark na LXC Alpine).
+  network: "host"
   enable_ipv6: false
   privileged: false
   options: ""
