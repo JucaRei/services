@@ -115,6 +115,7 @@ services:
       FORGEJO__log__LEVEL: Warn
       FORGEJO__git__MAX_GIT_DIFF_LINES: 1000
       FORGEJO__ui__DIFF_PAGING_NUM: 100
+      FORGEJO__ui__DEFAULT_THEME: github-auto
       FORGEJO__cron__ENABLED: "true"
       FORGEJO__cron__RUN_AT_START: "false"
       FORGEJO__federation__ENABLED: "false"
