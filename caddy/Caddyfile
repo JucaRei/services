@@ -296,6 +296,23 @@ tdarr.home.lan {
     tls internal
 }
 
+# Diskover + Elasticsearch (LXC almadocker no Transpeed; DNAT :5600 -> 10.0.3.114:80, Sablier :10000)
+diskover.home.lan {
+    import crowdsec_protect
+    sablier http://10.10.10.66:10000 {
+        group diskover
+        session_duration 30m
+        dynamic {
+            display_name "Diskover + Elasticsearch"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
+    reverse_proxy 10.10.10.66:5600
+    tls internal
+}
+
 # ------------------------------------------------------------------------------
 # 3. SPLIT DNS: SERVIÇOS PÚBLICOS (*.jucalab.duckdns.org)
 # Na LAN/Wi-Fi o Technitium resolve estes nomes para 10.10.10.27 (este Caddy),

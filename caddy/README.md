@@ -136,6 +136,7 @@ O Caddy foi compilado com o plugin `github.com/sablierapp/sablier-caddy-plugin@v
 | `crowdsec-ui` | `harden` (`http://sablier:10000`, interno) | `15m` | `sablier.ready-after=6s` (healthcheck Node desabilitado); libera 5 processos Node dentro da LXC de 512 MiB |
 | `dockhand` | `helper` (`http://10.10.10.135:10000`) | `20m` | Matcher `@not_hawser { not path /api/hawser/* }` impede que o polling dos agentes `hawser` acorde o Dockhand sozinho |
 | `tdarr` | `archvideo` (`http://10.10.10.139:10000`) | `30m` | Watchdog `tdarr-sablier-keepalive.timer` (2 min) no CT 139 renova a sessão via `/api/strategies/poke` durante transcode/scan/nó remoto |
+| `diskover` + `diskover-es` | `almadocker` (`http://10.10.10.66:10000`, Podman) | `30m` | Hiberna Elasticsearch + Diskover (~590 MiB RAM livres no Transpeed); 7 HDs locais e SMB montados em `/data` (`ro`) |
 
 - **Tema de espera:** `ghost` (tema escuro embutido, auto-refresh `2s`, `show_details true`).
 - **Build rápido (cross-compile ARM64 em PC x86_64):**

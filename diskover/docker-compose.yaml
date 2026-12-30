@@ -1,0 +1,117 @@
+# ==============================================================================
+# Diskover + Elasticsearch + Sablier (Scale-to-Zero) — LXC almadocker (Transpeed)
+# ==============================================================================
+# Host: LXC almadocker (10.0.3.114) no Transpeed (10.10.10.66) — Podman rootful
+# Acesso LAN: https://diskover.home.lan (Caddy -> Sablier :10000 -> Diskover :5600)
+#
+# Economia de RAM:
+#   - `diskover-es` (Elasticsearch 7.17) consome ~590 MiB RAM + CPU continuo.
+#   - Com Sablier (`--provider.name=podman`), `diskover` e `diskover-es` ficam
+#     parados (0 MiB RAM) e acordam sob demanda ao abrir https://diskover.home.lan,
+#     hibernando novamente apos 30 min sem uso.
+#   - `sablier` usa `restart: always` (exigido pelo podman-restart.service);
+#     `diskover` e `diskover-es` usam `restart: unless-stopped` para permanecerem
+#     hibernados apos reboot do Transpeed ate o primeiro acesso.
+# ==============================================================================
+
+services:
+  sablier:
+    image: ghcr.io/sablierapp/sablier:1.22.2
+    container_name: sablier
+    restart: always
+    network_mode: host
+    security_opt:
+      - label=disable
+    environment:
+      - TZ=America/Sao_Paulo
+    command:
+      - start
+      - --provider.name=podman
+      - --provider.podman.uri=unix:///run/podman/podman.sock
+      - --provider.verify-enabled-on-expiration=true
+      - --sessions.default-duration=30m
+      - --sessions.expiration-interval=30s
+      - --strategy.dynamic.default-theme=ghost
+      - --strategy.dynamic.default-refresh-frequency=2s
+      - --logging.level=info
+    volumes:
+      - /run/podman/podman.sock:/run/podman/podman.sock
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "3m"
+        max-file: "2"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.22
+    container_name: diskover-es
+    restart: unless-stopped
+    network_mode: host
+    labels:
+      - "sablier.enable=true"
+      - "sablier.group=diskover"
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - bootstrap.memory_lock=false
+      - "ES_JAVA_OPTS=-Xms256m -Xmx384m"
+    volumes:
+      - diskover_esdata:/usr/share/elasticsearch/data
+      - ./elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+    mem_limit: 1400m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 45s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  diskover:
+    image: lscr.io/linuxserver/diskover:v2.3.5-ls252
+    container_name: diskover
+    hostname: diskover
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - elasticsearch
+    labels:
+      - "sablier.enable=true"
+      - "sablier.group=diskover"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/Sao_Paulo
+      - ES_HOST=localhost
+      - ES_PORT=9200
+    volumes:
+      - diskover_config:/config
+      # HDs locais do Transpeed
+      - /mnt/hd1:/data/hd1:ro
+      - /mnt/hd2:/data/hd2:ro
+      # NAS Sharecenter (SMB)
+      - /mnt/net/sharecenter/volume_1:/data/sharecenter_vol1:ro
+      - /mnt/net/sharecenter/volume_2:/data/sharecenter_vol2:ro
+      # Proxmox Soyoz (SMB)
+      - /mnt/net/soyoz/Orico:/data/soyoz_orico:ro
+      - /mnt/net/soyoz/500GB:/data/soyoz_hd320g:ro
+      - /mnt/net/soyoz/700gb:/data/soyoz_700gb:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  diskover_config:
+  diskover_esdata:
