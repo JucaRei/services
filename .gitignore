@@ -89,3 +89,10 @@ caddy/certs/
 forgejo/config/
 forgejo/data/
 forgejo-runner/data/
+
+# Tdarr Runtime Data
+tdarr/server/
+tdarr/configs/
+tdarr/logs/
+tdarr/node-configs/
+tdarr/node-logs/

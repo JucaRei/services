@@ -1,114 +1,82 @@
-# Proxmox Tdarr Docker Compose file - Soyoz
+# ==============================================================================
+# Tdarr Server + Internal Node (Intel QSV / VAAPI) — Proxmox CT 139 (archvideo)
+# ==============================================================================
+# Host: archvideo (10.10.10.139) no Proxmox soyoz (10.10.10.5)
+# Hardware: Intel Celeron N4000 + Intel UHD Graphics 600 (Gemini Lake QSV/VAAPI)
+#   - Decodifica/codifica HEVC (H.265) 10-bit com B-frames em hardware (~6W).
+#   - Cache temporario (/temp) em HD USB local exFAT (/mnt/hd320G/.tdarr-cache)
+#     para zero desgaste no eMMC interno do soyoz.
+#   - Aceita nos remotos sob demanda (ex.: notebook nitro) na porta 8266.
+# Exposicao: somente LAN (https://tdarr.home.lan via Caddy ou :8265).
+# ==============================================================================
 
 services:
   tdarr:
     image: ghcr.io/haveagitgat/tdarr:latest
     container_name: tdarr
-    restart: unless-stopped
-    network_mode: "bridge"
+    restart: always
     ports:
-      - "5555:8265"   # Web UI
-      - "5556:8266"   # Server port (node comms)
+      - "8265:8265"   # Web UI
+      - "8266:8266"   # Server API (comunicacao com nos remotos)
     environment:
+      - TZ=America/Sao_Paulo
       - PUID=1000
       - PGID=1000
-      - TZ=America/Sao_Paulo
-      - internalNode=true   # run Node inside Server container (optional)
+      - UMASK_SET=002
+      - serverIP=0.0.0.0
+      - serverPort=8266
+      - webUIPort=8265
+      - internalNode=true
+      - inContainer=true
+      - ffmpegVersion=7
+      - nodeName=soyoz-qsv
+      - maxLogSizeMB=10
+      - LIBVA_DRIVER_NAME=iHD
     volumes:
-      # - ./main/server:/app/server
-      # - ./main/configs:/app/configs
-      # - ./main/logs:/app/logs
-      
-      - main-server:/app/server
-      - main-configs:/app/configs
-      - main-logs:/app/logs
+      - ./server:/app/server
+      - ./configs:/app/configs
+      - ./logs:/app/logs
 
-      # Media 500GB
-      - /mnt/500gb/Media/Animes:/500gb_Animes
-      - /mnt/500gb/Media/Movies:/500gb_Filmes
-      - /mnt/500gb/Media/TvShows:/500gb_Series
+      # Cache temporario de transcode no HD USB local (kernel exFAT — poupa eMMC e CPU)
+      - /mnt/hd320G/.tdarr-cache:/temp
 
-      # Media 700GB
-      - /mnt/700gb/Animes:/700gb_Animes
-      - /mnt/700gb/Movies:/700gb_Filmes
-      - /mnt/700gb/Tvshows:/700gb_Series
+      # Bibliotecas de midia (apenas diretorios de video, preservando Backups/Docs/Music)
+      # HD 700GB (USB local soyoz)
+      - /mnt/700gb/Animes:/media/700gb/Animes
+      - /mnt/700gb/Movies:/media/700gb/Movies
+      - /mnt/700gb/Tvshows:/media/700gb/Tvshows
 
-      # Media orico
-      - /mnt/orico/Animes:/orico_Animes
-      - /mnt/orico/Filmes:/orico_Filmes
-      - /mnt/orico/Tvshows/:/orico_Series
+      # HD Orico (USB local soyoz)
+      - /mnt/orico/Animes:/media/orico/Animes
+      - /mnt/orico/Filmes:/media/orico/Filmes
+      - /mnt/orico/Seriados:/media/orico/Seriados
 
-      # Media hd2tb
-      - /mnt/hd2tb/Animes:/hd2tb_Animes
-      - /mnt/hd2tb/Filmes:/hd2tb_Filmes
-      - /mnt/hd2tb/Seriados:/hd2tb_Series
-    
-      # Media hd400g
-      - /mnt/hd400g/Animes:/hd400g_Animes
-      - /mnt/hd400g/Movies:/hd400g_Filmes
-      - /mnt/hd400g/TvShows:/hd400g_Series
+      # HD 2TB (SMB Sharecenter)
+      - /mnt/hd2tb/Animes:/media/hd2tb/Animes
+      - /mnt/hd2tb/Filmes:/media/hd2tb/Filmes
+      - /mnt/hd2tb/Series:/media/hd2tb/Series
+      - /mnt/hd2tb/Documentarios:/media/hd2tb/Documentarios
 
-    devices:
-      - /dev/dri:/dev/dri   # Intel Quick Sync device
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - seccomp:unconfined
+      # HD 400GB (SMB Sharecenter)
+      - /mnt/hd400g/Animes:/media/hd400g/Animes
+      - /mnt/hd400g/Movies:/media/hd400g/Movies
+      - /mnt/hd400g/TvShows:/media/hd400g/TvShows
 
-  tdarr_node:
-    image: ghcr.io/haveagitgat/tdarr_node:latest
-    container_name: tdarr_node
-    restart: unless-stopped
-    depends_on:
-      - tdarr
-    
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/Sao_Paulo
-      - SERVERIP=tdarr
-      - SERVERPORT=8266
-    
-    volumes:
-      # - ./node/config:/app/config
-      - node-config:/app/config
-      
-      # Media 500GB
-      - /mnt/500gb/Media/Animes:/500gb_Animes
-      - /mnt/500gb/Media/Movies:/500gb_Filmes
-      - /mnt/500gb/Media/TvShows:/500gb_Series
+      # Transpeed HD1 (SMB 3.1.1)
+      - /mnt/transpeed1/Animes:/media/transpeed1/Animes
+      - /mnt/transpeed1/Movies:/media/transpeed1/Movies
+      - /mnt/transpeed1/Series:/media/transpeed1/Series
+      - /mnt/transpeed1/TvShows:/media/transpeed1/TvShows
 
-      # Media 700GB
-      - /mnt/700gb/Animes:/700gb_Animes
-      - /mnt/700gb/Movies:/700gb_Filmes
-      - /mnt/700gb/Tvshows:/700gb_Series
-
-      # Media orico
-      - /mnt/orico/Animes:/orico_Animes
-      - /mnt/orico/Filmes:/orico_Filmes
-      - /mnt/orico/Tvshows:/orico_Series
-
-      # Media hd2tb
-      - /mnt/hd2tb/Animes:/hd2tb_Animes
-      - /mnt/hd2tb/Filmes:/hd2tb_Filmes
-      - /mnt/hd2tb/Seriados:/hd2tb_Series
-    
-      # Media hd400g
-      - /mnt/hd400g/Animes:/hd400g_Animes
-      - /mnt/hd400g/Movies:/hd400g_Filmes
-      - /mnt/hd400g/TvShows:/hd400g_Series
-    
+      # Transpeed HD2 (SMB 3.1.1)
+      - /mnt/transpeed2/Animes:/media/transpeed2/Animes
+      - /mnt/transpeed2/Filmes:/media/transpeed2/Filmes
+      - /mnt/transpeed2/Movies:/media/transpeed2/Movies
+      - /mnt/transpeed2/Series:/media/transpeed2/Series
     devices:
       - /dev/dri:/dev/dri
-    
-    cap_add:
-      - SYS_ADMIN
-    
-    security_opt:
-      - seccomp:unconfined
-
-volumes:
-  main-server:
-  main-configs:
-  main-logs:
-  node-config:
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

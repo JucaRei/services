@@ -1,0 +1,43 @@
+# ==============================================================================
+# Tdarr Node Sob Demanda ("Turbo Node") — Workstation / Notebook (nitro)
+# ==============================================================================
+# Uso opcional quando quiser drenar uma fila grande muito mais rapido usando:
+#   - Intel UHD Graphics 630 (QSV/VAAPI HEVC 10-bit — ~2-3x mais rapido que soyoz)
+#   - Ou CPU Intel Core i5-8300H (8 threads — libx265 10-bit / SVT-AV1)
+#
+# Pre-requisito: montar os compartilhamentos desejados localmente (ex.: via SMB/GVfs)
+# e ajustar os volumes abaixo (ou configurar pathTranslators em ./node-configs/Tdarr_Node_Config.json).
+#
+# Como subir/desligar sob demanda:
+#   podman-compose -f docker-compose.node.yaml up -d
+#   podman-compose -f docker-compose.node.yaml down
+# ==============================================================================
+
+services:
+  tdarr-node:
+    image: ghcr.io/haveagitgat/tdarr_node:latest
+    container_name: tdarr-node-nitro
+    restart: "no"
+    network_mode: host
+    environment:
+      - TZ=America/Sao_Paulo
+      - PUID=1000
+      - PGID=1000
+      - UMASK_SET=002
+      - nodeName=nitro-qsv
+      - serverIP=10.10.10.139
+      - serverPort=8266
+      - inContainer=true
+      - ffmpegVersion=7
+      - LIBVA_DRIVER_NAME=iHD
+    volumes:
+      - ./node-configs:/app/configs
+      - ./node-logs:/app/logs
+      - ${TDARR_LOCAL_TEMP:-/tmp/tdarr-cache}:/temp
+      # Ajuste os caminhos abaixo conforme os pontos de montagem SMB ativos no notebook
+      # (ex.: /run/user/1000/gvfs/smb-share:server=... ou /mnt/...)
+      - ${TDARR_MEDIA_700GB:-/run/user/1000/gvfs/smb-share:server=share.local,share=700gb}:/media/700gb
+      - ${TDARR_MEDIA_ORICO:-/run/user/1000/gvfs/smb-share:server=share.local,share=orico}:/media/orico
+      - ${TDARR_MEDIA_TRANSPEED:-/run/user/1000/gvfs/smb-share:server=transpeed-8k618-t.local,share=transpeed}:/media/transpeed
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
