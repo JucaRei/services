@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Czkawka activity every 2 minutes to protect active scans from Sablier idle stop
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=czkawka-sablier-keepalive.service
+
+[Install]
+WantedBy=timers.target

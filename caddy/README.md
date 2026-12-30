@@ -137,6 +137,8 @@ O Caddy foi compilado com o plugin `github.com/sablierapp/sablier-caddy-plugin@v
 | `dockhand` | `helper` (`http://10.10.10.135:10000`) | `20m` | Matcher `@not_hawser { not path /api/hawser/* }` impede que o polling dos agentes `hawser` acorde o Dockhand sozinho |
 | `tdarr` | `archvideo` (`http://10.10.10.139:10000`) | `30m` | Watchdog `tdarr-sablier-keepalive.timer` (2 min) no CT 139 renova a sessão via `/api/strategies/poke` durante transcode/scan/nó remoto |
 | `diskover` + `diskover-es` | `almadocker` (`http://10.10.10.66:10000`, Podman) | `30m` | Hiberna Elasticsearch + Diskover (~590 MiB RAM livres no Transpeed); 7 HDs locais e SMB montados em `/data` (`ro`) |
+| `filebrowser` | `share` CT `140` (`http://10.10.10.140:10000`) | `30m` | FileBrowser Quantum v2 (`files.home.lan`) com os 7 HDs em `rw` e cache no HD USB `/mnt/hd320G` |
+| `czkawka` | `share` CT `140` (`http://10.10.10.140:10000`) | `30m` | Czkawka Web Rust (`czkawka.home.lan`) com os 7 HDs em `rw` + `/storage/_quarentena` + watchdog `czkawka-sablier-keepalive.timer` |
 
 - **Tema de espera:** `ghost` (tema escuro embutido, auto-refresh `2s`, `show_details true`).
 - **Build rápido (cross-compile ARM64 em PC x86_64):**

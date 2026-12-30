@@ -313,6 +313,48 @@ diskover.home.lan {
     tls internal
 }
 
+# FileBrowser Quantum (Gerenciador de arquivos dos 7 HDs no Proxmox CT 140 share; somente LAN)
+files.home.lan {
+    import crowdsec_protect
+    request_body {
+        max_size 0
+    }
+    sablier http://10.10.10.140:10000 {
+        group filebrowser
+        session_duration 30m
+        dynamic {
+            display_name "Homelab Files"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
+    reverse_proxy 10.10.10.140:8082 {
+        flush_interval -1
+    }
+    tls internal
+}
+
+# Czkawka Web (Duplicados, videos/fotos parecidos e faxina dos 7 HDs no Proxmox CT 140 share; somente LAN)
+# Protegido pelo watchdog czkawka-sablier-keepalive.timer no CT 140 para nunca hibernar durante scan/sessao ativa.
+czkawka.home.lan {
+    import crowdsec_protect
+    sablier http://10.10.10.140:10000 {
+        group czkawka
+        session_duration 30m
+        dynamic {
+            display_name "Czkawka (Duplicados)"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
+    reverse_proxy 10.10.10.140:5800 {
+        flush_interval -1
+    }
+    tls internal
+}
+
 # ------------------------------------------------------------------------------
 # 3. SPLIT DNS: SERVIÇOS PÚBLICOS (*.jucalab.duckdns.org)
 # Na LAN/Wi-Fi o Technitium resolve estes nomes para 10.10.10.27 (este Caddy),

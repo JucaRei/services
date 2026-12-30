@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep Sablier session alive while Czkawka Web is open or scanning
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/czkawka-sablier-keepalive.sh

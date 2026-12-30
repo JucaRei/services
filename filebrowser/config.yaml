@@ -1,0 +1,48 @@
+http:
+  port: 80
+  baseURL: "/"
+
+server:
+  numImageProcessors: 1
+  cacheDir: "/cache"
+  database:
+    path: "/home/filebrowser/data/database.sqlite"
+  logging:
+    - levels: "info|warning|error"
+      apiFilter: "disabled"
+  sources:
+    - path: "/srv"
+      name: "Homelab (7 HDs)"
+      config:
+        defaultEnabled: true
+        defaultPermissions:
+          view: true
+          download: true
+          modify: true
+          create: true
+
+frontend:
+  name: "Homelab Files"
+  disableDefaultLinks: true
+
+auth:
+  methods:
+    password:
+      enabled: true
+      minLength: 6
+      signup: false
+    passkey:
+      enabled: false
+
+userDefaults:
+  ui:
+    darkMode: true
+    locale: "pt-br"
+  listing:
+    singleClick: false
+  preview:
+    image: true
+    popup: true
+    video: true
+    office: true
+    highQuality: false

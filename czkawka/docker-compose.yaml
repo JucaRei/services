@@ -1,0 +1,52 @@
+# ==============================================================================
+# Czkawka Web (Rust) — Duplicados, Vídeos/Fotos Parecidos e Faxina dos 7 HDs
+# ==============================================================================
+# Host: share (Proxmox CT 140, 10.10.10.140, x86_64)
+# Acesso LAN: https://czkawka.home.lan (Caddy -> Sablier :10000 -> :5800)
+# Scale-to-Zero: gerenciado pelo Sablier do CT 140 (`group=czkawka`, ver filebrowser/docker-compose.yaml)
+# Protecao anti-stop: `czkawka-sablier-keepalive.timer` (cada 2m) renova a
+# sessao enquanto houver aba aberta (WebSocket :5800) ou scan ativo (CPU > 10%).
+# ==============================================================================
+
+services:
+  czkawka:
+    image: jlesage/czkawka:v26.12.2
+    container_name: czkawka
+    restart: unless-stopped
+    ports:
+      - "5800:5800"
+    environment:
+      - USER_ID=1000
+      - GROUP_ID=1000
+      - TZ=America/Sao_Paulo
+      - DARK_MODE=1
+      - KEEP_APP_RUNNING=1
+      - DISPLAY_WIDTH=1600
+      - DISPLAY_HEIGHT=900
+    labels:
+      - "sablier.enable=true"
+      - "sablier.group=czkawka"
+    volumes:
+      # Configuracoes e cache de hashes (preservado entre ciclos de hibernacao)
+      - ./config:/config:rw
+      # Pasta opcional de quarentena antes de excluir definitivamente
+      - /mnt/hd320G/.czkawka-quarentena:/storage/_quarentena:rw
+      # Todos os 7 HDs locais e SMB (rw)
+      - /mnt/transpeed1:/storage/transpeed-hd1:rw
+      - /mnt/transpeed2:/storage/transpeed-hd2:rw
+      - /mnt/hd2tb:/storage/sharecenter-2tb:rw
+      - /mnt/hd400g:/storage/sharecenter-400g:rw
+      - /mnt/700gb:/storage/soyoz-700gb:rw
+      - /mnt/orico:/storage/soyoz-orico:rw
+      - /mnt/hd320G:/storage/soyoz-hd320g:rw
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5800/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
