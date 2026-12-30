@@ -1,7 +1,14 @@
 #!/bin/sh
 # /etc/local.d/homelab-podman.start — Autostart de containers Podman rootful na LXC server.pve.lan
+# Garante /run/user com permissao 755 ANTES do Podman rootful criar /run/user/0 (que senao
+# cria /run/user com 0700 root:root e bloqueia os containers rootless do usuario juca!).
 # Aguarda o socket /run/podman/podman.sock (OpenRC `podman`), remove jobs orfaos de CI
 # encerrados por queda de energia e sobe Obscura + Forgejo Runner.
+
+mkdir -p /run/user/1000
+chmod 755 /run/user
+chown 1000:1000 /run/user/1000
+chmod 700 /run/user/1000
 
 i=0
 while [ ! -S /run/podman/podman.sock ] && [ "$i" -lt 30 ]; do
