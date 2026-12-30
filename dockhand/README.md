@@ -37,6 +37,8 @@ docker inspect -f '{{.HostConfig.LogConfig}}' dockhand
 docker logs --tail 5 dockhand
 ```
 
-## Observação de memória
+## Observação de memória & Scale-to-Zero (`Sablier`)
 
-`dockhand` consome ~5% de CPU de forma contínua por causa do polling dos agentes `hawser` (cada um com healthcheck de 30 s). Em um NanoPi de 2 GB é aceitável para a funcionalidade de administração remota; se a UI não for usada com frequência, avaliar desligar o container `dockhand` (e os agentes) para liberar ~30 MB de RSS + CPU.
+`dockhand` consome ~2–5% de CPU de forma contínua por causa do polling dos agentes `hawser`. Desde Dez/2026 o compose inclui o serviço **`sablier`** (`ghcr.io/sablierapp/sablier:1.22.2`, porta LAN `10000`) que hiberna o container `dockhand` (`sablier.enable=true`, `sablier.group=dockhand`) após **20 minutos** sem uso na Web UI (`https://dockhand.home.lan`).
+
+No Caddy (`harden`), a rota do Dockhand usa o matcher `@not_hawser { not path /api/hawser/* }` antes do `sablier`, garantindo que o polling contínuo dos agentes `hawser` em `/api/hawser/connect` **não acorde** o Dockhand sozinho; ao abrir a Web UI no navegador, o Sablier acorda o container com a tela escura (`ghost`) e os agentes `hawser` reconectam automaticamente.

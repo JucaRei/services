@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Tdarr activity every 2 minutes to protect active jobs from Sablier idle stop
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=tdarr-sablier-keepalive.service
+
+[Install]
+WantedBy=timers.target

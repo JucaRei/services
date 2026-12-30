@@ -7,8 +7,10 @@
 # CONFIGURAÇÕES GLOBAIS
 # ------------------------------------------------------------------------------
 {
-    # Ordem do middleware no pipeline HTTP: executa o CrowdSec antes dos proxies
+    # Ordem do middleware no pipeline HTTP: CrowdSec primeiro (bloqueia antes de acordar
+    # containers), depois Sablier (scale-to-zero) antes do reverse_proxy.
     order crowdsec first
+    order sablier before reverse_proxy
 
     # Desativa o redirecionamento automático forçado de HTTP para HTTPS:
     auto_https disable_redirects
@@ -151,11 +153,39 @@ beszel.home.lan {
 
 http://dockhand.home.lan {
     import crowdsec_protect
+    # Agentes hawser fazem polling em /api/hawser/*; ignorar no Sablier para
+    # nao acordar o Dockhand sozinho quando ninguem estiver usando a Web UI.
+    @not_hawser {
+        not path /api/hawser/*
+    }
+    sablier @not_hawser http://10.10.10.135:10000 {
+        group dockhand
+        session_duration 20m
+        dynamic {
+            display_name "Dockhand"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
     reverse_proxy 10.10.10.135:7272
 }
 
 https://dockhand.home.lan {
     import crowdsec_protect
+    @not_hawser {
+        not path /api/hawser/*
+    }
+    sablier @not_hawser http://10.10.10.135:10000 {
+        group dockhand
+        session_duration 20m
+        dynamic {
+            display_name "Dockhand"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
     reverse_proxy 10.10.10.135:7272
     tls internal
 }
@@ -181,6 +211,16 @@ wtlan.home.lan, watchyourlan.home.lan {
 
 crowdsec.home.lan {
     import crowdsec_protect
+    sablier http://sablier:10000 {
+        group crowdsec-ui
+        session_duration 15m
+        dynamic {
+            display_name "CrowdSec UI"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
     reverse_proxy crowdsec-ui:3000
     tls internal
 }
@@ -237,8 +277,19 @@ git.home.lan, forgejo.home.lan {
 }
 
 # Tdarr (Otimização de mídia HEVC 10-bit via Intel QSV no Proxmox CT 139 archvideo; somente LAN)
+# Protegido pelo watchdog tdarr-sablier-keepalive.timer no CT 139 para nunca hibernar durante transcode.
 tdarr.home.lan {
     import crowdsec_protect
+    sablier http://10.10.10.139:10000 {
+        group tdarr
+        session_duration 30m
+        dynamic {
+            display_name "Tdarr (Intel QSV)"
+            show_details true
+            theme ghost
+            refresh_frequency 2s
+        }
+    }
     reverse_proxy 10.10.10.139:8265 {
         flush_interval -1
     }

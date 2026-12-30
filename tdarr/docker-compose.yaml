@@ -11,10 +11,41 @@
 # ==============================================================================
 
 services:
+  sablier:
+    image: ghcr.io/sablierapp/sablier:1.22.2
+    container_name: sablier
+    restart: always
+    ports:
+      - "10000:10000"   # API interna LAN para o plugin Sablier do Caddy (10.10.10.27)
+    environment:
+      - TZ=America/Sao_Paulo
+    command:
+      - start
+      - --provider.name=docker
+      - --provider.docker.strategy=stop
+      - --provider.verify-enabled-on-expiration=true
+      - --sessions.default-duration=30m
+      - --sessions.expiration-interval=30s
+      - --strategy.dynamic.default-theme=ghost
+      - --strategy.dynamic.default-refresh-frequency=2s
+      - --logging.level=info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
   tdarr:
     image: ghcr.io/haveagitgat/tdarr:latest
     container_name: tdarr
-    restart: always
+    # unless-stopped (exigido pelo Sablier para manter hibernado apos reboot,
+    # mas reiniciar se cair enquanto estiver em uso)
+    restart: unless-stopped
+    labels:
+      - "sablier.enable=true"
+      - "sablier.group=tdarr"
     ports:
       - "8265:8265"   # Web UI
       - "8266:8266"   # Server API (comunicacao com nos remotos)

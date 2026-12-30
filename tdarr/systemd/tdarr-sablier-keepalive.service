@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep Sablier session alive while Tdarr is transcoding or scanning
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tdarr-sablier-keepalive.sh

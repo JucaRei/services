@@ -69,12 +69,44 @@ services:
     # (`cannot enter cgroupv2 "/sys/fs/cgroup/docker" ... it is in threaded mode`).
 
   # ----------------------------------------------------------------------------
-  # CrowdSec Web UI: Dashboard visual em tempo real (Alertas, Decisões, Métricas)
+  # Sablier: Scale-to-Zero sob demanda (hiberna containers administrativos)
+  # ----------------------------------------------------------------------------
+  sablier:
+    image: ghcr.io/sablierapp/sablier:1.22.2
+    container_name: sablier
+    restart: unless-stopped
+    environment:
+      - TZ=America/Sao_Paulo
+    command:
+      - start
+      - --provider.name=docker
+      - --provider.docker.strategy=stop
+      - --provider.verify-enabled-on-expiration=true
+      - --sessions.default-duration=15m
+      - --sessions.expiration-interval=30s
+      - --strategy.dynamic.default-theme=ghost
+      - --strategy.dynamic.default-refresh-frequency=2s
+      - --logging.level=info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "3m"
+        max-file: "2"
+    # Nota LXC Alpine/OpenRC: sem mem_limit (cgroupv2 threaded mode -> exit 128).
+
+  # ----------------------------------------------------------------------------
+  # CrowdSec Web UI: Dashboard visual (gerenciado pelo Sablier - scale-to-zero)
   # ----------------------------------------------------------------------------
   crowdsec-ui:
     image: ghcr.io/theduffman85/crowdsec-web-ui:latest
     container_name: crowdsec-ui
     restart: unless-stopped
+    labels:
+      - "sablier.enable=true"
+      - "sablier.group=crowdsec-ui"
+      - "sablier.ready-after=6s"
     # O healthcheck embutido na imagem roda `node -e fetch(...)` a cada 30s.
     # Em um Node que sobe e morre a cada 30s isso gera picos de ~25% de CPU e
     # churn de memória no NanoPi R3S (2 GB). A UI é administrativa e não é

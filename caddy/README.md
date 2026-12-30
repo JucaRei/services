@@ -23,10 +23,10 @@ graph LR
 
 ```text
 caddy/
-├── Dockerfile              # Build do Caddy com o plugin caddy-crowdsec-bouncer
-├── docker-compose.yaml     # Orquestração Caddy + CrowdSec + Web UI
+├── Dockerfile              # Build do Caddy com plugins caddy-crowdsec-bouncer + sablier-caddy-plugin@v1.0.2
+├── docker-compose.yaml     # Orquestração Caddy + CrowdSec + Sablier + Web UI (scale-to-zero)
 ├── .env                    # Chaves de API (CROWDSEC_API_KEY, CROWDSEC_UI_PASSWORD)
-├── Caddyfile               # Configuração do proxy e rotas (inclui crowdsec.home.lan e attic.home.lan)
+├── Caddyfile               # Configuração do proxy, WAF e rotas Sablier (crowdsec, dockhand, tdarr)
 ├── acquis.yaml             # Mapeamento de logs para o CrowdSec (Caddy, host e Syslog OpenWrt)
 ├── scripts/                # Utilitários do harden (sync de cert OCI, fix cgroup v2)
 ├── certs/jucalab/          # Wildcard *.jucalab.duckdns.org sincronizado da OCI (não versionado)
@@ -124,6 +124,25 @@ Verificação:
 lxc-attach -n harden -- sh -lc 'cat /sys/fs/cgroup/cgroup.type; cat /sys/fs/cgroup/cgroup.subtree_control'
 # domain / cpuset cpu io memory pids
 ```
+
+---
+
+## ⏳ Scale-to-Zero sob demanda (`Sablier v1.22.2` + `sablier-caddy-plugin v1.0.2`)
+
+O Caddy foi compilado com o plugin `github.com/sablierapp/sablier-caddy-plugin@v1.0.2` (além do `caddy-crowdsec-bouncer`) e `order sablier before reverse_proxy` (executado **após** `order crowdsec first`, garantindo que IPs banidos nunca acordem containers).
+
+| Serviço | Host / Sablier API | Sessão | Proteções / Detalhes |
+|---|---|---|---|
+| `crowdsec-ui` | `harden` (`http://sablier:10000`, interno) | `15m` | `sablier.ready-after=6s` (healthcheck Node desabilitado); libera 5 processos Node dentro da LXC de 512 MiB |
+| `dockhand` | `helper` (`http://10.10.10.135:10000`) | `20m` | Matcher `@not_hawser { not path /api/hawser/* }` impede que o polling dos agentes `hawser` acorde o Dockhand sozinho |
+| `tdarr` | `archvideo` (`http://10.10.10.139:10000`) | `30m` | Watchdog `tdarr-sablier-keepalive.timer` (2 min) no CT 139 renova a sessão via `/api/strategies/poke` durante transcode/scan/nó remoto |
+
+- **Tema de espera:** `ghost` (tema escuro embutido, auto-refresh `2s`, `show_details true`).
+- **Build rápido (cross-compile ARM64 em PC x86_64):**
+  ```bash
+  podman build --platform linux/arm64 -t localhost/caddy:custom-crowdsec .
+  podman save localhost/caddy:custom-crowdsec | gzip -1 | ssh juca@10.10.10.27 'gunzip | docker load && docker tag localhost/caddy:custom-crowdsec caddy:custom-crowdsec && docker rmi localhost/caddy:custom-crowdsec'
+  ```
 
 ---
 

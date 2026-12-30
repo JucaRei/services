@@ -40,6 +40,17 @@ Versionado em `services/tdarr/flows/archive1080pHevc10QsvDualAudio.js` e instala
 
 ---
 
+## Scale-to-Zero com proteção anti-transcode (`Sablier` + Keepalive)
+
+Como o Tdarr é usado sob demanda para arquivar mídias e consome ~470 MiB ocioso no CT `139`, o compose inclui o serviço **`sablier`** (`ghcr.io/sablierapp/sablier:1.22.2`, porta LAN `10000`) integrado ao Caddy (`https://tdarr.home.lan`, sessão de `30m`, tema escuro `ghost`).
+
+Para **nunca interromper um transcode** quando a aba do navegador é fechada, o CT `139` roda o timer systemd **`tdarr-sablier-keepalive.timer`** (a cada `2 min`, arquivos em `scripts/tdarr-sablier-keepalive.sh` e `systemd/`):
+1. Se o container `tdarr` estiver parado, sai imediatamente (nunca acorda o container).
+2. Se detectar processos ativos (`ffmpeg`/`HandBrakeCLI`/`mkvpropedit`/`ffprobe`), atividade recente (`< 10 min`) em `/mnt/hd320G/.tdarr-cache`, nó remoto conectado na porta `:8266` ou CPU > `10%`, renova a sessão no Sablier (`GET /api/strategies/poke?group=tdarr&session_duration=30m`).
+3. Após terminar toda a fila e ficar `30m` ocioso, o Sablier para o container com `docker stop` gracioso (`restart: unless-stopped`), liberando ~470 MiB de RAM.
+
+---
+
 ## Operação
 
 ```bash
