@@ -27,13 +27,13 @@ Stack do **Tdarr Server + Node interno (`soyoz-qsv`)** rodando no Proxmox **CT `
 - **Health Check Workers (GPU ou CPU):** `1`
 - **Agendamento (opcional):** restringir o nó `soyoz-qsv` para a madrugada (ex.: `01:00–18:00`) se notar disputa com o Jellyfin à noite.
 
-### 2. Flow recomendado (Tdarr Flows — QSV / VAAPI HEVC 10-bit)
-1. **Input File** → **Check Video Codec**: se já for `hevc` ou `av1`, pular (não re-encodar!).
-2. **Begin Command** → **Set Video Encoder** (`hevc_vaapi` ou `hevc_qsv`, perfil `main10` / `p010le` 10-bit):
-   - Qualidade recomendada: **ICQ `21–23`** (Filmes: `21–22`; Séries/Animes: `22–23`).
-   - Áudio: manter **copy** (ou converter apenas faixas gigantes TrueHD/DTS-HD se desejar; preservar legendas `.srt`/`.ass` e múltiplos áudios!).
-3. **Execute** → **Check File Size** (exigir que o novo arquivo seja menor que o original, ex.: `<= 95%` do tamanho original).
-4. **Replace Original File** (somente após passar no health check e na verificação de tamanho).
+### 2. Flow pronto incluído (`Archive: Max 1080p HEVC 10-bit (QSV) + Dual Audio (7.1 + AAC 2.0)`)
+Versionado em `services/tdarr/flows/archive1080pHevc10QsvDualAudio.js` e instalado em `LocalFlowTemplates/homelab/` no container `tdarr` (aparece em **Flows → Templates → Local**):
+1. **Resolução > 1080p (4K / 1440p):** reduz para `1080p` em hardware via `scale_qsv=w=1920:h=-1:format=p010le` (preserva proporção CinemaScope, ex.: `3840x1600 → 1920x800`) e codifica em **`hevc_qsv` 10-bit (`main10`, ICQ `24`, preset `slow`)**.
+2. **Resolução <= 1080p (H.264 / MPEG4 / VC1):** mantém resolução original (nunca faz upscale) e codifica em **`hevc_qsv` 10-bit (`main10`, ICQ `24`, preset `slow`)**.
+3. **Já é `hevc` ou `av1` em <= 1080p:** copia o vídeo intacto (zero perda).
+4. **Áudio duplo (Sony 7.1 + TV do quarto 2.0):** **nunca faz downmix nem remove** a faixa surround original (DTS / AC3 / EAC3 / PCM 7.1/5.1), e cria automaticamente uma 2ª faixa **`AAC 2.0` (`160 kbps`)** em `por`/`eng` (ou `und`) caso ainda não exista.
+5. **Segurança:** container `.mkv` (preserva todas as legendas `.srt`/`.ass`/`.pgs`) e só substitui o arquivo nos ramos re-encodados se o novo arquivo ficar entre `1%` e `98%` do tamanho original.
 
 > [!TIP] Teste seguro antes da biblioteca inteira
 > Crie primeiro uma biblioteca apontando para uma única subpasta pequena (ex.: `/media/orico/Filmes/<pasta-teste>`) com 2–3 arquivos e confira visualmente no Jellyfin (inclusive legendas e faixas de áudio) antes de habilitar as bibliotecas completas.
