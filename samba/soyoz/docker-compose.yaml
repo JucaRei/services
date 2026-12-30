@@ -67,15 +67,15 @@ services:
           # map to guest = Bad User
           # force user = root
 
-      SAMBA_VOLUME_CONFIG_hd320G:
+      SAMBA_VOLUME_CONFIG_hd320G: |
         [hd320G]
-        path = /hd320G
-        dos filetimes = yes
-        guest ok = yes
-        read only = no
-        browseable = yes
-        map to guest = Bad Us
-        force user = root
+          path = /hd320G
+          dos filetimes = yes
+          guest ok = yes
+          read only = no
+          browseable = yes
+          map to guest = Bad User
+          force user = root
 
       # SAMBA_VOLUME_CONFIG_700gb: |
         # [700gb]

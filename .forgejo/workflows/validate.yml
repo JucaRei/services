@@ -28,13 +28,27 @@ jobs:
         run: |
           python3 - <<'EOF'
           import pathlib, sys, yaml
+
+          class ComposeSafeLoader(yaml.SafeLoader):
+              pass
+
+          def _compose_tag(loader, node):
+              if isinstance(node, yaml.SequenceNode):
+                  return loader.construct_sequence(node)
+              if isinstance(node, yaml.MappingNode):
+                  return loader.construct_mapping(node)
+              return loader.construct_scalar(node)
+
+          for tag in ("!reset", "!override"):
+              ComposeSafeLoader.add_constructor(tag, _compose_tag)
+
           errors = 0
           for p in sorted(pathlib.Path(".").rglob("*.y*ml")):
               if any(part.startswith(".git") for part in p.parts):
                   continue
               try:
                   with p.open("r", encoding="utf-8") as f:
-                      list(yaml.safe_load_all(f))
+                      list(yaml.load_all(f, Loader=ComposeSafeLoader))
               except Exception as e:
                   print(f"INVALID YAML: {p}: {e}")
                   errors += 1
@@ -43,14 +57,21 @@ jobs:
           print("All YAML files are valid.")
           EOF
 
-      - name: Check shell script syntax
+      - name: Check script syntax (sh/bash/python)
         run: |
           errors=0
-          for f in $(find . -name '*.sh' -not -path './.git/*'); do
-            if head -n1 "$f" | grep -q 'bash'; then
-              bash -n "$f" || { echo "INVALID BASH: $f"; errors=$((errors+1)); }
-            else
-              sh -n "$f" || { echo "INVALID SH: $f"; errors=$((errors+1)); }
-            fi
+          for f in $(find . \( -name '*.sh' -o -name '*.start' \) -not -path './.git/*'); do
+            shebang=$(head -n1 "$f")
+            case "$shebang" in
+              *python*)
+                python3 -m py_compile "$f" || { echo "INVALID PYTHON: $f"; errors=$((errors+1)); }
+                ;;
+              *bash*)
+                bash -n "$f" || { echo "INVALID BASH: $f"; errors=$((errors+1)); }
+                ;;
+              *)
+                sh -n "$f" || { echo "INVALID SH: $f"; errors=$((errors+1)); }
+                ;;
+            esac
           done
-          test "$errors" -eq 0 && echo "All shell scripts passed syntax check."
+          test "$errors" -eq 0 && echo "All scripts passed syntax check."
