@@ -149,6 +149,16 @@ O Caddy foi compilado com o plugin `github.com/sablierapp/sablier-caddy-plugin@v
 
 ---
 
+## 🔐 Autenticação Centralizada (`Pocket ID v3` + `Tinyauth v5`)
+
+O Caddy integra-se à LXC dedicada **`auth`** (`10.10.10.22`) no NanoPi R3S (stack em `../auth/`):
+
+- **Pocket ID (`https://id.jucalab.duckdns.org`):** servido via `jucalab_tls` (wildcard Let's Encrypt) para LAN (Split DNS) e também exposto via OCI Nginx + Rathole `:8101` para Passkeys/WebAuthn funcionarem dentro e fora de casa.
+- **Tinyauth (`https://auth.home.lan`):** portal de login LAN (`reverse_proxy 10.10.10.22:3000`) e middleware reutilizável `(tinyauth_protect)` via `forward_auth 10.10.10.22:3000 { uri /api/auth/caddy ... }`.
+- **Serviços protegidos:** `czkawka.home.lan` *(dentro de `route { import tinyauth_protect; sablier ...; reverse_proxy ... }` para que requisições não autenticadas nunca acordem o container)*, `wtlan.home.lan` / `watchyourlan.home.lan`, `droppedneedle.home.lan` e `emulatorjs.home.lan`.
+
+---
+
 ## 🔍 Comandos Úteis do CrowdSec (`cscli`)
 
 * **Listar bouncers ativos:**

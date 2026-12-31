@@ -76,6 +76,16 @@
 }
 
 # ------------------------------------------------------------------------------
+# SNIPPET: AUTENTICAÇÃO FORWARD_AUTH VIA TINYAUTH (LXC auth @ 10.10.10.22)
+# ------------------------------------------------------------------------------
+(tinyauth_protect) {
+    forward_auth 10.10.10.22:3000 {
+        uri /api/auth/caddy
+        copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+    }
+}
+
+# ------------------------------------------------------------------------------
 # 1. ACESSO LOCAL / TESTE DIRETO POR IP (Sem HTTPS)
 # ------------------------------------------------------------------------------
 :80 {
@@ -205,6 +215,7 @@ https://attic.home.lan {
 
 wtlan.home.lan, watchyourlan.home.lan {
     import crowdsec_protect
+    import tinyauth_protect
     reverse_proxy 10.10.10.28:8840
     tls internal
 }
@@ -226,9 +237,10 @@ crowdsec.home.lan {
 }
 
 # Música: DroppedNeedle/Navidrome/Explo (LXC player) e Downtify (LXC 230).
-# CrowdSec não é autenticação de usuário: Downtify e Explo têm login próprio.
+# DroppedNeedle não tem login próprio -> protegido via Tinyauth; Downtify e Explo têm login próprio.
 droppedneedle.home.lan {
     import crowdsec_protect
+    import tinyauth_protect
     reverse_proxy 10.10.10.66:8688
     tls internal
 }
@@ -260,7 +272,15 @@ slskd.home.lan {
 # EmulatorJS (Retro Station no LXC emulatorjs do Transpeed; DNAT :8080 -> 10.0.3.50:80)
 emulatorjs.home.lan {
     import crowdsec_protect
+    import tinyauth_protect
     reverse_proxy 10.10.10.66:8080
+    tls internal
+}
+
+# Tinyauth (Portal de Login Forward Auth na LXC dedicada auth @ 10.10.10.22; somente LAN)
+auth.home.lan {
+    import crowdsec_protect
+    reverse_proxy 10.10.10.22:3000
     tls internal
 }
 
@@ -336,21 +356,25 @@ files.home.lan {
 }
 
 # Czkawka Web (Duplicados, videos/fotos parecidos e faxina dos 7 HDs no Proxmox CT 140 share; somente LAN)
-# Protegido pelo watchdog czkawka-sablier-keepalive.timer no CT 140 para nunca hibernar durante scan/sessao ativa.
+# Protegido via Tinyauth ANTES do Sablier (em bloco route) para que acessos sem login
+# nem acordem o container; watchdog czkawka-sablier-keepalive.timer protege scans ativos.
 czkawka.home.lan {
     import crowdsec_protect
-    sablier http://10.10.10.140:10000 {
-        group czkawka
-        session_duration 30m
-        dynamic {
-            display_name "Czkawka (Duplicados)"
-            show_details true
-            theme ghost
-            refresh_frequency 2s
+    route {
+        import tinyauth_protect
+        sablier http://10.10.10.140:10000 {
+            group czkawka
+            session_duration 30m
+            dynamic {
+                display_name "Czkawka (Duplicados)"
+                show_details true
+                theme ghost
+                refresh_frequency 2s
+            }
         }
-    }
-    reverse_proxy 10.10.10.140:5800 {
-        flush_interval -1
+        reverse_proxy 10.10.10.140:5800 {
+            flush_interval -1
+        }
     }
     tls internal
 }
@@ -363,7 +387,7 @@ czkawka.home.lan {
 # ------------------------------------------------------------------------------
 
 # HTTP -> HTTPS (auto_https disable_redirects está ativo globalmente)
-http://music.jucalab.duckdns.org, http://navidrome.jucalab.duckdns.org, http://jellyfin.jucalab.duckdns.org, http://attic.jucalab.duckdns.org, http://beszel.jucalab.duckdns.org, http://transmission.jucalab.duckdns.org, http://git.jucalab.duckdns.org, http://forgejo.jucalab.duckdns.org {
+http://music.jucalab.duckdns.org, http://navidrome.jucalab.duckdns.org, http://jellyfin.jucalab.duckdns.org, http://attic.jucalab.duckdns.org, http://beszel.jucalab.duckdns.org, http://transmission.jucalab.duckdns.org, http://git.jucalab.duckdns.org, http://forgejo.jucalab.duckdns.org, http://id.jucalab.duckdns.org {
     import crowdsec_protect
     redir https://{host}{uri} permanent
 }
@@ -423,6 +447,13 @@ https://git.jucalab.duckdns.org, https://forgejo.jucalab.duckdns.org {
     reverse_proxy 10.10.10.66:3000 {
         flush_interval -1
     }
+}
+
+# Pocket ID (OIDC / Passkeys na LXC dedicada auth @ 10.10.10.22; TLS Let's Encrypt)
+https://id.jucalab.duckdns.org {
+    import crowdsec_protect
+    import jucalab_tls
+    reverse_proxy 10.10.10.22:1411
 }
 
 # ------------------------------------------------------------------------------

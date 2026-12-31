@@ -38,6 +38,11 @@ local_addr = "10.10.10.140:7777"
 type = "tcp"
 local_addr = "10.10.10.66:3000"
 
+# 4. Pocket ID (OIDC / Passkeys na LXC dedicada auth no NanoPi)
+[client.services.pocketid]
+type = "tcp"
+local_addr = "10.10.10.22:1411"
+
 # Opcional: Git via SSH externo
 # [client.services.forgejo_ssh]
 # type = "tcp"

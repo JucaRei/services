@@ -24,6 +24,10 @@ bind_addr = "0.0.0.0:9091"
 type = "tcp"
 bind_addr = "0.0.0.0:8100"
 
+[server.services.pocketid]
+type = "tcp"
+bind_addr = "0.0.0.0:8101"
+
 # Opcional: Git via SSH externo (também exige expor 2222:2222 no compose, VCN e iptables da OCI)
 # [server.services.forgejo_ssh]
 # type = "tcp"
